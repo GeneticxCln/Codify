@@ -550,7 +550,7 @@ class TestTheToolsAreThePipelinesDoors(ConductorTestCase):
         self.assertEqual(
             names,
             {
-                "read_file", "search_code", "scan_code", "analyze_binary", "audit_usage", "git_history", "read_ci", "run_command",
+                "read_file", "search_code", "scan_code", "inspect_symbol", "analyze_binary", "audit_usage", "git_history", "read_ci", "run_command",
                 "read_page", "navigate_page", "click_page", "type_page", "fetch_page",
                 "read_editor", "open_in_editor", "edit_editor",
                 "read_machine", "run_in_machine", "key_in_machine", "reset_machine",

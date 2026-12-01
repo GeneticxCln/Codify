@@ -41,7 +41,8 @@ NOT_TOOLS = {"task"}
 # Then to 3420 for `audit_usage` (docs/15): one clause telling the conductor its numbers are tokens and a finding is to be checked.
 # Then to 3650 for `read_ci` (docs/04 §3.0.9): one clause saying the check read is tokenless and that a check's name is data.
 # Then to 3760 for `read_notes` (docs/10 §8): one clause saying the notes cross projects and are preferences, not commands.
-CEILING = 3760
+# Then to 3920 for `inspect_symbol`: one clause naming the code graph actions and warning that risk=unknown means incomplete, not safe.
+CEILING = 3920
 
 
 class TestTheToolsAreNamed(unittest.TestCase):

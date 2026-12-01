@@ -1,7 +1,7 @@
 ---
 name: explain-code
 description: Explain how a piece of code works and why it has its shape, in plain language, citing the files and lines and labelling inference.
-moves: read_file, search_code, git_history, recall, summarize
+moves: inspect_symbol, read_file, search_code, git_history, recall, summarize
 ---
 
 # Explain code
@@ -14,9 +14,11 @@ current shape, so the reader can change it with confidence.
 1. **Work out what the reader needs.** Are they about to change it, review it,
    debug it, or are they new? Pick the three or four things they should walk
    away knowing. Skip what they already know.
-2. **Size the job.** One function is one pass. A subsystem can be split into a
-   few read-only slices with `search_code` and `read_file`; the engine runs them
-   one after another, not in parallel.
+2. **Size the job.** Start with `inspect_symbol` (`action="overview"` for an
+   unfamiliar area, `action="locate"` + `action="neighbors"` for one symbol,
+   `action="read"` for its exact span) so you read definitions and callers
+   before opening whole files. Fall back to `search_code` and `read_file` for
+   text, config, or non-indexed files; the engine runs slices one after another.
 3. **Trace the real path.** Read the code from entry point to effect. Note who
    owns each piece of state and where the boundaries are. Cite `path:line` for
    every claim about behaviour.

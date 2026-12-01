@@ -1014,6 +1014,54 @@ SCAN_CODE = ToolSpec(
     },
 )
 
+INSPECT_SYMBOL = ToolSpec(
+    name="inspect_symbol",
+    description=(
+        "Query the workspace's incremental structural code graph (definitions, call/import/override edges, "
+        "blast radius, and architecture overview) in compact key=value form. Actions: `locate` finds symbol "
+        "definitions with miss/ambiguity diagnostics; `read` returns a symbol's exact line span; `neighbors` "
+        "lists callers, callees, imports, imported_by, and method overrides; `impact` estimates change blast "
+        "radius (returns risk=unknown whenever the graph is incomplete/degraded — never treat risk=unknown as "
+        "safe); `overview` summarizes languages, areas, and top hubs. Read-only."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["locate", "read", "neighbors", "impact", "overview"],
+                "description": "which graph query to run",
+            },
+            "target": {
+                "type": "string",
+                "description": "symbol name, Class.method, relative file path, or 8-char id (required except for overview)",
+            },
+            "relation": {
+                "type": "string",
+                "enum": ["callers", "callees", "imports", "imported_by", "overrides", "all"],
+                "description": "for neighbors: which edge relation(s) to return (default all)",
+            },
+            "kind": {
+                "type": "string",
+                "description": "optional symbol kind filter (class, interface, trait, function, method, constant, file)",
+            },
+            "path": {
+                "type": "string",
+                "description": "optional workspace-relative path substring to disambiguate matching symbols",
+            },
+            "depth": {
+                "type": "integer",
+                "description": "for impact: upstream hop depth 1-3 (default 2)",
+            },
+            "include_tests": {
+                "type": "boolean",
+                "description": "include test and fixture symbols/dependents (omitted by default)",
+            },
+        },
+        "required": ["action"],
+    },
+)
+
 ANALYZE_BINARY = ToolSpec(
     name="analyze_binary",
     description=(
@@ -1810,7 +1858,7 @@ NOTES_TOOLS: tuple[ToolSpec, ...] = (READ_NOTES,)
 # The menu before a plan exists: the read tools, the skills, and the three moves
 # that produce a plan. Nothing here can change a file.
 BASE_TOOLS: tuple[ToolSpec, ...] = (
-    READ_FILE, SEARCH_CODE, SCAN_CODE, ANALYZE_BINARY, AUDIT_USAGE, GIT_HISTORY, READ_CI, RUN_COMMAND, READ_PAGE, NAVIGATE_PAGE,
+    READ_FILE, SEARCH_CODE, SCAN_CODE, INSPECT_SYMBOL, ANALYZE_BINARY, AUDIT_USAGE, GIT_HISTORY, READ_CI, RUN_COMMAND, READ_PAGE, NAVIGATE_PAGE,
     CLICK_PAGE, TYPE_PAGE, FETCH_PAGE, READ_EDITOR, OPEN_IN_EDITOR, EDIT_EDITOR, READ_MACHINE, RUN_IN_MACHINE, KEY_IN_MACHINE, RESET_MACHINE,
     RECALL, RECALL_THREADS, USE_SKILL, RECON,
     DESIGN, PLAN,

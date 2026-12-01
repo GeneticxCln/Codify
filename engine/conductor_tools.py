@@ -15,6 +15,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 from engine import binary_analysis, github_remote, usage_audit
 from engine.ask import AskRefused, parse_question
+from engine.code_graph_format import (
+    format_impact,
+    format_locate,
+    format_neighbors,
+    format_overview,
+    format_read_symbol,
+)
 from engine.conductor import DEFAULT_MAX_TURNS, EndTurn
 from engine.executor_support import (
     AgentNotConfigured,
@@ -315,6 +322,7 @@ class ConductorTools:
         'read_file',
         'search_code',
         'scan_code',
+        'inspect_symbol',
         'analyze_binary',
         'audit_usage',
         'git_history',
@@ -623,6 +631,86 @@ class ConductorTools:
             )
         except ValueError as exc:
             return f"That scan did not run: {exc}."
+
+    async def inspect_symbol(self, args: dict[str, Any]) -> str:
+        """Read-only structural graph query: locate, read, neighbors, impact, or overview.
+
+        Backed by the incremental SQLite code graph inside `~/.codify/codify.db`
+        (`engine/code_graph.py`). Syncs changed files on demand before answering and
+        renders compact key=value records well below the conductor's result cap.
+        """
+        graph = getattr(self.service, "code_graph", None)
+        if graph is None:
+            return "error code=graph_unavailable message=\"The structural code graph is not attached to this engine.\""
+
+        action = str(args.get("action") or "").strip().lower()
+        valid_actions = ("locate", "read", "neighbors", "impact", "overview")
+        if action not in valid_actions:
+            return (
+                f"error code=invalid_action message=\"action must be one of {', '.join(valid_actions)}\""
+            )
+
+        target = str(args.get("target") or "").strip()
+        if action != "overview" and not target:
+            return f'error code=missing_target message="action={action} requires a non-empty target"'
+
+        kind = str(args.get("kind") or "").strip() or None
+        path = str(args.get("path") or "").strip() or None
+        include_tests = bool(args.get("include_tests"))
+        relation = str(args.get("relation") or "all").strip().lower() or "all"
+        if relation not in ("callers", "callees", "imports", "imported_by", "overrides", "all"):
+            relation = "all"
+        try:
+            depth = int(args["depth"]) if args.get("depth") is not None else 2
+        except (TypeError, ValueError):
+            depth = 2
+
+        ws_id = self.goal.workspace_id
+
+        def _run_query() -> str:
+            graph.sync(ws_id, self.root)
+            if action == "overview":
+                return format_overview(graph.overview(ws_id, self.root))
+            if action == "locate":
+                return format_locate(
+                    graph.locate(
+                        ws_id, target, root_path=self.root, kind=kind, path=path, include_tests=include_tests
+                    )
+                )
+            if action == "read":
+                return format_read_symbol(
+                    graph.read_symbol(
+                        ws_id, self.root, target, kind=kind, path=path, include_tests=include_tests
+                    )
+                )
+            if action == "neighbors":
+                return format_neighbors(
+                    graph.neighbors(
+                        ws_id,
+                        target,
+                        root_path=self.root,
+                        relation=relation,
+                        kind=kind,
+                        path=path,
+                        include_tests=include_tests,
+                    )
+                )
+            return format_impact(
+                graph.impact(
+                    ws_id,
+                    target,
+                    root_path=self.root,
+                    kind=kind,
+                    path=path,
+                    depth=depth,
+                    include_tests=include_tests,
+                )
+            )
+
+        try:
+            return await asyncio.to_thread(_run_query)
+        except (OSError, ValueError, PathEscapeError) as exc:
+            return f'error code=graph_error message="{exc}"'
 
     async def analyze_binary(self, args: dict[str, Any]) -> str:
         """What one compiled workspace file contains, read by the engine's own inspector (`engine/binary_inspect.py`).
@@ -1361,6 +1449,11 @@ class ConductorTools:
                 f"{exc}). Nothing further was written for it."
             )
         state.wrote(summaries, fs=fs, dry_run=self.goal.dry_run)
+        if not self.goal.dry_run:
+            graph = getattr(self.service, "code_graph", None)
+            touched = [str(s["path"]) for s in summaries if s.get("changed", True) and s.get("path")]
+            if graph is not None and touched:
+                await asyncio.to_thread(graph.invalidate_paths, self.goal.workspace_id, touched)
         if self.goal.dry_run:
             note = "This was a dry run: the files were proposed, not written. "
         elif wants_pass:

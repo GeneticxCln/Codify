@@ -305,7 +305,7 @@ class TestWhatShipsWithCodify(unittest.TestCase):
         self.assertLessEqual(len(recipe.description), MAX_DESCRIPTION_CHARS)
         self.assertEqual(
             set(recipe.moves),
-            {"git_history", "search_code", "read_file", "scan_code", "verify", "run_command"},
+            {"inspect_symbol", "git_history", "search_code", "read_file", "scan_code", "verify", "run_command"},
             "every declared move has to exist — a name that does not is a note, and this one is written around these",
         )
         for kept in (

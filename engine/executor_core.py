@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
 
 from engine.agent_orchestrator import AgentOrchestrator
+from engine.code_graph import CodeGraphService
 from engine.compaction import CompactionService
 from engine.executor_support import AgentOutputInvalid, CriticRejection, RunWithdrawn, TestsFailed, WriteWithdrawn
 from engine.git import GitService
@@ -162,6 +163,8 @@ class _ExecutorCore:
     ):
         self.goals = goals
         self.workspaces = workspaces
+        ws_db = getattr(workspaces, "_db", None)
+        self.code_graph: CodeGraphService | None = CodeGraphService(ws_db) if ws_db is not None else None
         self.orchestrator = AgentOrchestrator(registry, goals, tracer=tracer)
         self.sandbox = sandbox
         self.git = git or GitService()
