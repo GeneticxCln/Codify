@@ -35,7 +35,7 @@ from engine.fs import GIT_DIRNAME, FileSystemService, PathEscapeError
 from engine.sandbox import CANCEL_POLL_S, CommandNotAllowed, SandboxService
 from engine.spawn_guard import Limits, guarded_argv, guarded_env
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, BinaryIO
 
 # Per-read cap. Big enough for a real source file, small enough that one read
 # cannot fill a context window on its own.
@@ -188,6 +188,70 @@ def _is_plain_file(path: Path) -> bool:
         return False
 
 
+def open_plain_file(path: Path, display_path: str | None = None) -> tuple[BinaryIO, os.stat_result]:
+    """Open a regular file once with `O_NONBLOCK` and verify its inode via `fstat` on the open descriptor.
+
+    Checking `stat(path)` before `open(path)` leaves a TOCTOU window where the path can be swapped for a FIFO,
+    device, or directory between the check and the open, and opening a FIFO without `O_NONBLOCK` blocks forever.
+    Opening once with `O_NONBLOCK` and inspecting `fstat(fd)` ties every check and every subsequent read to the
+    exact same inode.
+    """
+    label = display_path if display_path is not None else str(path)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(f"{label} is a directory")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(
+                f"{label} is not a regular file (a pipe, socket or device) and is not opened"
+            )
+        fh = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fh, st
+
+
+def read_bounded_bytes(
+    path: Path,
+    max_bytes: int,
+    *,
+    hard_size_limit: int | None = None,
+) -> tuple[bytes, os.stat_result, bool] | None:
+    """Read at most `max_bytes` from one open regular-file descriptor.
+
+    Returns `(data, stat_result, truncated)` or `None` when the path is not a readable regular file or exceeds
+    `hard_size_limit`. Reading in bounded chunks directly from the open descriptor ensures even a growing file
+    or size-0 pseudo-file cannot bypass the byte cap.
+    """
+    try:
+        fh, st = open_plain_file(path)
+    except (OSError, ValueError):
+        return None
+    with fh:
+        if hard_size_limit is not None and st.st_size > hard_size_limit:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        truncated = False
+        while total < max_bytes:
+            step = min(65_536, max_bytes - total)
+            chunk = fh.read(step)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total >= max_bytes:
+            # Probe one extra byte so growing files or size-0 mounts still report truncation honestly.
+            if fh.read(1):
+                truncated = True
+        if st.st_size > max_bytes:
+            truncated = True
+        return b"".join(chunks), st, truncated
+
+
 _TOO_EXPENSIVE = "regex took over {seconds:.1f}s — pattern too expensive"
 
 
@@ -254,21 +318,13 @@ def scan_regex(root_path: str, pattern: str, glob: str | None, budget_s: float) 
                 truncated = True
                 stopped = "files"
                 break
-            try:
-                if not _is_plain_file(full):
-                    files_skipped += 1
-                    continue
-                size = full.stat().st_size
-                if size > MAX_INDEX_BYTES:
-                    files_skipped += 1
-                    continue
-                with full.open("rb") as fh:
-                    raw = fh.read(MAX_SCAN_BYTES)
-                if size > MAX_SCAN_BYTES:
-                    byte_capped += 1
-            except OSError:
+            loaded = read_bounded_bytes(full, MAX_SCAN_BYTES, hard_size_limit=MAX_INDEX_BYTES)
+            if loaded is None:
                 files_skipped += 1
                 continue
+            raw, _st, was_capped = loaded
+            if was_capped:
+                byte_capped += 1
             if looks_binary(raw[:2048]):
                 files_skipped += 1
                 continue
@@ -424,24 +480,21 @@ class LibraryService:
         rather than leaking: the model asks, the engine decides.
         """
         resolved = self._fs.resolve(path)
-        if resolved.is_dir():
-            raise IsADirectoryError(f"{path} is a directory")
-        if resolved.exists() and not _is_plain_file(resolved):
-            raise ValueError(f"{path} is not a regular file (a pipe, socket or device) and is not opened")
-        total_size = resolved.stat().st_size
+        fh, st = open_plain_file(resolved, display_path=path)
+        total_size = st.st_size
         rel = str(resolved.relative_to(self.root))
-        if offset is not None or limit is not None:
-            # Normalize: 1-based, bounded window, reported back so the model can
-            # tell (and say) when it is seeing a slice rather than the file.
-            return self._read_line_window(
-                resolved, rel, total_size,
-                max(1, offset or 1), max(1, min(limit or MAX_READ_LINES, MAX_READ_LINES)),
-            )
-        # Read only the prefix the cap can use — a multi-GB log file is a real
-        # workspace resident, and read_bytes() on it is an OOM for a window we
-        # throw 3/4 of away. total_size answers "was it truncated" without
-        # loading the rest.
-        with resolved.open("rb") as fh:
+        with fh:
+            if offset is not None or limit is not None:
+                # Normalize: 1-based, bounded window, reported back so the model can
+                # tell (and say) when it is seeing a slice rather than the file.
+                return self._read_line_window(
+                    fh, rel, total_size,
+                    max(1, offset or 1), max(1, min(limit or MAX_READ_LINES, MAX_READ_LINES)),
+                )
+            # Read only the prefix the cap can use — a multi-GB log file is a real
+            # workspace resident, and read_bytes() on it is an OOM for a window we
+            # throw 3/4 of away. total_size answers "was it truncated" without
+            # loading the rest.
             raw = fh.read(MAX_READ_CHARS * 4)
         decoded = raw.decode("utf-8", errors="replace")
         text = decoded[:MAX_READ_CHARS]
@@ -460,7 +513,7 @@ class LibraryService:
         }
 
     def _read_line_window(
-        self, resolved: Path, rel: str, total_size: int, start: int, window: int,
+        self, fh: BinaryIO, rel: str, total_size: int, start: int, window: int,
     ) -> dict[str, Any]:
         """A line window taken from where the lines actually are.
 
@@ -480,64 +533,63 @@ class LibraryService:
         window_raw = b""
         window_lines: list[str] = []
 
-        with resolved.open("rb") as fh:
-            # Pass 1: find the byte offset where line `start` begins.
-            while True:
-                chunk = fh.read(MAX_SCAN_BYTES)
-                if chunk:
-                    last_bytes = chunk[-1:]
-                count = chunk.count(b"\n")
-                if newlines_before + count >= start - 1:
-                    # Walk to the (start-1)th newline inside this chunk; the
-                    # window starts on the byte after it.
-                    idx = -1
-                    for _ in range((start - 1) - newlines_before):
-                        idx = chunk.index(b"\n", idx + 1)
-                    start_byte = consumed + idx + 1
-                    break
-                newlines_before += count
-                consumed += len(chunk)
-                if not chunk:
-                    eof_seen = True
-                    break
-                if consumed > MAX_RANGE_SCAN_BYTES:
-                    break
+        # Pass 1: find the byte offset where line `start` begins.
+        while True:
+            chunk = fh.read(MAX_SCAN_BYTES)
+            if chunk:
+                last_bytes = chunk[-1:]
+            count = chunk.count(b"\n")
+            if newlines_before + count >= start - 1:
+                # Walk to the (start-1)th newline inside this chunk; the
+                # window starts on the byte after it.
+                idx = -1
+                for _ in range((start - 1) - newlines_before):
+                    idx = chunk.index(b"\n", idx + 1)
+                start_byte = consumed + idx + 1
+                break
+            newlines_before += count
+            consumed += len(chunk)
+            if not chunk:
+                eof_seen = True
+                break
+            if consumed > MAX_RANGE_SCAN_BYTES:
+                break
 
-            if start_byte is None:
-                # Line `start` is beyond EOF (or the scan cap stopped us):
-                # an empty window either way, with the exact line count when
-                # EOF was reached and a floor when the cap was.
-                total = newlines_before
-                if eof_seen and total_size > 0 and last_bytes != b"\n":
-                    total += 1
-                return {
-                    "path": rel, "text": "", "lines": 0, "offset": start,
-                    "window": window, "total_lines": total, "truncated": True,
-                }
+        if start_byte is None:
+            # Line `start` is beyond EOF (or the scan cap stopped us):
+            # an empty window either way, with the exact line count when
+            # EOF was reached and a floor when the cap was.
+            total = newlines_before
+            if eof_seen and total_size > 0 and last_bytes != b"\n":
+                total += 1
+            return {
+                "path": rel, "text": "", "lines": 0, "offset": start,
+                "window": window, "total_lines": total, "truncated": True,
+            }
 
-            # Pass 2: the window itself, from the real line start.
-            fh.seek(start_byte)
-            window_raw = fh.read(MAX_READ_CHARS * 4)
-            if window_raw:
-                last_bytes = window_raw[-1:]
-            window_lines = text_lines(window_raw.decode("utf-8", errors="replace"))
-            newlines_after_start = window_raw.count(b"\n")
+        # Pass 2: the window itself, from the real line start.
+        fh.seek(start_byte)
+        window_raw = fh.read(MAX_READ_CHARS * 4)
+        if window_raw:
+            last_bytes = window_raw[-1:]
+        window_lines = text_lines(window_raw.decode("utf-8", errors="replace"))
+        newlines_after_start = window_raw.count(b"\n")
 
-            # Pass 3 (bounded): finish counting to EOF so the "of N" label is
-            # the file's real line total, not a guess from the head. Past the
-            # cap it stays a floor; `truncated` already marks the view partial.
-            scan_after = 0
-            while True:
-                chunk = fh.read(MAX_SCAN_BYTES)
-                if not chunk:
-                    eof_seen = True
-                    break
-                if chunk:
-                    last_bytes = chunk[-1:]
-                newlines_after_start += chunk.count(b"\n")
-                scan_after += len(chunk)
-                if scan_after > MAX_RANGE_SCAN_BYTES:
-                    break
+        # Pass 3 (bounded): finish counting to EOF so the "of N" label is
+        # the file's real line total, not a guess from the head. Past the
+        # cap it stays a floor; `truncated` already marks the view partial.
+        scan_after = 0
+        while True:
+            chunk = fh.read(MAX_SCAN_BYTES)
+            if not chunk:
+                eof_seen = True
+                break
+            if chunk:
+                last_bytes = chunk[-1:]
+            newlines_after_start += chunk.count(b"\n")
+            scan_after += len(chunk)
+            if scan_after > MAX_RANGE_SCAN_BYTES:
+                break
 
         total = (start - 1) + newlines_after_start
         if eof_seen and total_size > 0 and last_bytes != b"\n":
@@ -730,21 +782,13 @@ class LibraryService:
                     truncated = True
                     stopped = "files"
                     break
-                try:
-                    if not _is_plain_file(full):
-                        files_skipped += 1
-                        continue
-                    size = full.stat().st_size
-                    if size > MAX_INDEX_BYTES:
-                        files_skipped += 1
-                        continue
-                    with full.open("rb") as fh:
-                        raw = fh.read(MAX_SCAN_BYTES)
-                    if size > MAX_SCAN_BYTES:
-                        byte_capped += 1
-                except OSError:
+                loaded = read_bounded_bytes(full, MAX_SCAN_BYTES, hard_size_limit=MAX_INDEX_BYTES)
+                if loaded is None:
                     files_skipped += 1
                     continue
+                raw, _st, was_capped = loaded
+                if was_capped:
+                    byte_capped += 1
                 if looks_binary(raw[:2048]):
                     files_skipped += 1
                     continue
@@ -846,21 +890,13 @@ class LibraryService:
                     truncated = True
                     stopped = "files"
                     break
-                try:
-                    if not _is_plain_file(full):
-                        files_skipped += 1
-                        continue
-                    size = full.stat().st_size
-                    if size > MAX_INDEX_BYTES:
-                        files_skipped += 1
-                        continue
-                    with full.open("rb") as fh:
-                        raw = fh.read(MAX_SCAN_BYTES)
-                    if size > MAX_SCAN_BYTES:
-                        byte_capped += 1
-                except OSError:
+                loaded = read_bounded_bytes(full, MAX_SCAN_BYTES, hard_size_limit=MAX_INDEX_BYTES)
+                if loaded is None:
                     files_skipped += 1
                     continue
+                raw, _st, was_capped = loaded
+                if was_capped:
+                    byte_capped += 1
                 if looks_binary(raw[:2048]):
                     files_skipped += 1
                     continue

@@ -377,6 +377,86 @@ CREATE TABLE IF NOT EXISTS global_notes (
   source TEXT NOT NULL DEFAULT 'person',
   created_at REAL NOT NULL
 );
+
+-- Incremental structural code graph (engine/code_graph.py). Persisted strictly
+-- inside codify.db per Invariant 7 (no second database, no workspace dotfiles).
+-- Additive tables only: SCHEMA_VERSION stays unchanged so older builds can still
+-- open this file without harm.
+CREATE TABLE IF NOT EXISTS code_graph_meta (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  extractor_version TEXT NOT NULL,
+  files_indexed INTEGER NOT NULL DEFAULT 0,
+  files_skipped INTEGER NOT NULL DEFAULT 0,
+  parse_errors INTEGER NOT NULL DEFAULT 0,
+  truncated INTEGER NOT NULL DEFAULT 0,
+  python_packages_json TEXT NOT NULL DEFAULT '[]',
+  last_sync_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS code_files (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  rel_path TEXT NOT NULL,
+  mtime_ns INTEGER NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  language TEXT NOT NULL,
+  role TEXT NOT NULL,
+  role_confidence REAL NOT NULL,
+  parse_error INTEGER NOT NULL DEFAULT 0,
+  extractor_version TEXT NOT NULL,
+  summary_sig TEXT NOT NULL,
+  imports_json TEXT NOT NULL DEFAULT '[]',
+  calls_json TEXT NOT NULL DEFAULT '[]',
+  exports_json TEXT NOT NULL DEFAULT '[]',
+  refs_json TEXT NOT NULL DEFAULT '[]',
+  indexed_at REAL NOT NULL,
+  PRIMARY KEY (workspace_id, rel_path)
+);
+
+CREATE TABLE IF NOT EXISTS code_symbols (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  rel_path TEXT NOT NULL,
+  name TEXT NOT NULL,
+  qualified_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  container TEXT,
+  line_start INTEGER NOT NULL,
+  line_end INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  signature TEXT NOT NULL DEFAULT '',
+  bases_json TEXT NOT NULL DEFAULT '[]',
+  unresolved_calls_json TEXT NOT NULL DEFAULT '[]',
+  unresolved_call_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_code_symbols_ws_name
+  ON code_symbols(workspace_id, name);
+CREATE INDEX IF NOT EXISTS idx_code_symbols_ws_qname
+  ON code_symbols(workspace_id, qualified_name);
+CREATE INDEX IF NOT EXISTS idx_code_symbols_ws_path
+  ON code_symbols(workspace_id, rel_path);
+
+CREATE TABLE IF NOT EXISTS code_edges (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  src_id TEXT NOT NULL,
+  dst_id TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  src_path TEXT NOT NULL,
+  dst_path TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 1.0,
+  tier TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (workspace_id, src_id, dst_id, predicate)
+);
+
+CREATE INDEX IF NOT EXISTS idx_code_edges_src
+  ON code_edges(workspace_id, src_id, predicate);
+CREATE INDEX IF NOT EXISTS idx_code_edges_dst
+  ON code_edges(workspace_id, dst_id, predicate);
+CREATE INDEX IF NOT EXISTS idx_code_edges_src_path
+  ON code_edges(workspace_id, src_path);
+CREATE INDEX IF NOT EXISTS idx_code_edges_dst_path
+  ON code_edges(workspace_id, dst_path);
 """
 
 

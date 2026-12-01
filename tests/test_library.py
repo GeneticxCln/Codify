@@ -658,5 +658,50 @@ class TestLibrarianCommands(unittest.TestCase):
         self.assertTrue(os.path.exists("/bin/ls") or os.path.exists("/usr/bin/ls"))
 
 
+class TestSingleFdBoundedReads(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_open_plain_file_rejects_fifo_and_directory_on_single_fd(self) -> None:
+        from engine.library import open_plain_file
+
+        fifo = self.root / "pipe"
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError) as ctx:
+            open_plain_file(fifo, display_path="pipe")
+        self.assertIn("regular file", str(ctx.exception))
+
+        subdir = self.root / "dir"
+        subdir.mkdir()
+        with self.assertRaises(IsADirectoryError):
+            open_plain_file(subdir, display_path="dir")
+
+    def test_read_bounded_bytes_enforces_cap_and_hard_limit(self) -> None:
+        from engine.library import read_bounded_bytes
+
+        target = self.root / "data.txt"
+        target.write_bytes(b"abcdefghij")
+
+        full = read_bounded_bytes(target, max_bytes=20)
+        self.assertIsNotNone(full)
+        assert full is not None
+        data, st, truncated = full
+        self.assertEqual(data, b"abcdefghij")
+        self.assertEqual(st.st_size, 10)
+        self.assertFalse(truncated)
+
+        capped = read_bounded_bytes(target, max_bytes=4)
+        self.assertIsNotNone(capped)
+        assert capped is not None
+        self.assertEqual(capped[0], b"abcd")
+        self.assertTrue(capped[2])
+
+        self.assertIsNone(read_bounded_bytes(target, max_bytes=20, hard_size_limit=5))
+
+
 if __name__ == "__main__":
     unittest.main()
