@@ -30,6 +30,13 @@ const BRANDS: Readonly<Record<string, string>> = {
   anthropic: "Anthropic",
   ollama: "Ollama",
   antigravity: "Antigravity",
+  opencode_cli: "OpenCode CLI",
+  claude_cli: "Claude Code CLI",
+  qwen: "Qwen",
+  kimi: "Kimi",
+  zai: "Z.AI",
+  minimax: "MiniMax",
+  tencent: "Tencent Hunyuan",
 };
 
 /** `my-gateway` → "My Gateway": a slug nobody told this module about, made readable and no more. */
@@ -55,7 +62,19 @@ export const PROTOCOL_LABELS: Readonly<Record<ProviderProtocol, { short: string;
   ollama: { short: "Ollama", long: "Ollama (api/generate)" },
   google: { short: "Google Gemini", long: "Google Gemini (v1beta)" },
   antigravity: { short: "Antigravity CLI", long: "Antigravity CLI (local agy login)" },
+  opencode_cli: { short: "OpenCode CLI", long: "OpenCode CLI (local opencode runtime)" },
+  claude_cli: { short: "Claude Code CLI", long: "Claude Code CLI (local claude login)" },
 };
+
+/** Whether a wire protocol authenticates locally without a Codify API key. */
+export function isKeylessProtocol(protocol: string | null | undefined): boolean {
+  return (
+    protocol === "ollama" ||
+    protocol === "antigravity" ||
+    protocol === "opencode_cli" ||
+    protocol === "claude_cli"
+  );
+}
 
 /** The words for a protocol tag. A tag this module does not know is shown as the engine sent it. */
 export function protocolLabel(protocol: string, form: "short" | "long" = "short"): string {

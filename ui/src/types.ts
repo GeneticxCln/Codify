@@ -40,7 +40,14 @@ export interface RoleInfo {
   timing: string;
   order: number;
 }
-export type ProviderProtocol = "anthropic" | "openai_compat" | "ollama" | "google" | "antigravity";
+export type ProviderProtocol =
+  | "anthropic"
+  | "openai_compat"
+  | "ollama"
+  | "google"
+  | "antigravity"
+  | "opencode_cli"
+  | "claude_cli";
 export type GoalStatus =
   | "PLANNING"
   | "PENDING"
