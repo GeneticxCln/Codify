@@ -4,6 +4,7 @@ mod context_menu;
 mod engine_log;
 mod engine_protocol;
 mod machine;
+mod provider_webview;
 mod terminal;
 mod update;
 mod webview_bridge;
@@ -3116,6 +3117,7 @@ pub fn run() {
             // restart — the base URL and token are re-read on every poll for
             // exactly that reason.
             webview_bridge::start(app.handle().clone(), state_clone.clone());
+            provider_webview::start(app.handle().clone(), state_clone.clone());
             Ok(())
         })
         // Tell the page when this shell was born on WebKit's software
