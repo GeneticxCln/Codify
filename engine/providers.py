@@ -2134,4 +2134,8 @@ class ProviderFactory:
             from engine.claude_cli import ClaudeCliProvider
 
             return ClaudeCliProvider()
+        if config.protocol == "web_session":
+            from engine.web_session import WebSessionProvider
+
+            return WebSessionProvider(config.provider)
         raise ProviderError("unknown_protocol", f"Unknown protocol {config.protocol}")

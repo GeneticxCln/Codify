@@ -25,14 +25,14 @@ from typing import Any
 
 from tests import hermetic  # noqa: F401 — throwaway state dir; see tests/hermetic.py
 
-from engine import antigravity, claude_cli, opencode_cli, providers
+from engine import antigravity, claude_cli, opencode_cli, providers, web_session
 from engine.conductor import Conductor
 from engine.providers import BaseProvider, OpenAICompatProvider
 
 
 def _provider_classes() -> list[type[Any]]:
     found: list[type[Any]] = [BaseProvider]
-    for mod in (providers, antigravity, opencode_cli, claude_cli):
+    for mod in (providers, antigravity, opencode_cli, claude_cli, web_session):
         for value in vars(mod).values():
             if inspect.isclass(value) and issubclass(value, BaseProvider) and value not in found:
                 found.append(value)
@@ -52,6 +52,7 @@ class TestTheSignatureIsTheSameEverywhere(unittest.TestCase):
                 "AntigravityProvider",
                 "OpenCodeCliProvider",
                 "ClaudeCliProvider",
+                "WebSessionProvider",
             }
             <= names,
             names,

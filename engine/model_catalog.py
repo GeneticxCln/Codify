@@ -35,6 +35,7 @@ from engine.antigravity import find_agy_binary, list_models as list_antigravity_
 from engine.claude_cli import find_claude_binary, list_models as list_claude_cli_models
 from engine.models import BUILTIN_PROVIDERS, CLI_PROTOCOLS, KEYLESS_PROTOCOLS
 from engine.opencode_cli import find_opencode_binary, list_models as list_opencode_cli_models
+from engine.web_session import get_web_session_bridge, list_web_models
 from engine.providers import (
     ProviderError,
     is_local_endpoint,
@@ -495,6 +496,13 @@ async def discover_claude_cli(
     return await asyncio.to_thread(list_claude_cli_models, DISCOVERY_TIMEOUT_S)
 
 
+async def discover_web_session(
+    target: ProviderTarget, client: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    del client
+    return await list_web_models(target.provider, timeout_s=DISCOVERY_TIMEOUT_S)
+
+
 DISCOVERERS = {
     "ollama": discover_ollama,
     "openai_compat": discover_openai_compat,
@@ -503,6 +511,7 @@ DISCOVERERS = {
     "antigravity": discover_antigravity,
     "opencode_cli": discover_opencode_cli,
     "claude_cli": discover_claude_cli,
+    "web_session": discover_web_session,
 }
 
 
@@ -736,13 +745,15 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
                 continue
             if proto == "claude_cli" and not find_claude_binary():
                 continue
+            if proto == "web_session" and not get_web_session_bridge().is_attached():
+                continue
             add(
                 ProviderTarget(
                     provider=slug,
                     protocol=proto,
                     base_url=meta["base_url"],
                     needs_key=False,
-                    sources=["cli" if proto in CLI_PROTOCOLS else "local"],
+                    sources=["cli" if proto in CLI_PROTOCOLS else ("web" if proto == "web_session" else "local")],
                 )
             )
             continue

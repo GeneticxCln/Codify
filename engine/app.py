@@ -42,6 +42,7 @@ from engine.stats import build_overview, normalize_window
 from engine.trace import TraceService
 from engine.surfaces import SurfaceAnswer, SurfaceBridge, SurfaceWindow
 from engine.web_fetch import parse_hosts
+from engine.web_session import WebBridgeAnswer, get_web_session_bridge
 from engine.webview_bridge import BridgeAnswer, WebviewBridge
 from engine.metrics import (
     STAGE_SUCCESS_OUTCOMES,
@@ -974,6 +975,41 @@ async def bridge_answer(request: Request, body: BridgeAnswer) -> dict[str, Any]:
     payload = body.result if body.ok else {"error": body.error or "no reason given"}
     accepted = bridge.answer(body.id, body.ok, payload)
     return {"accepted": accepted}
+
+
+@app.get("/web-providers/bridge/next")
+async def web_provider_bridge_next(
+    wait: float = Query(20.0, ge=0.0, le=60.0),
+) -> dict[str, Any]:
+    """Long-poll for the Tauri shell's `provider_webview` host."""
+    req = await get_web_session_bridge().next_request(wait_s=wait)
+    return {"request": req}
+
+
+@app.post("/web-providers/bridge/answer")
+async def web_provider_bridge_answer(body: WebBridgeAnswer) -> dict[str, Any]:
+    """Deliver a Tauri `provider_webview` reply back to the waiting engine call."""
+    return {"accepted": get_web_session_bridge().deliver_answer(body)}
+
+
+@app.post("/web-providers/{slug}/open")
+async def web_provider_open(slug: str, request: Request) -> dict[str, Any]:
+    """Open the dedicated Tauri WebView window for manual sign-in or verification."""
+    if _is_offline_mode(getattr(request.app.state, "settings", None)):
+        raise ApiError(409, "offline_mode", "Offline mode is active — remote sign-in windows are paused.")
+    try:
+        return await get_web_session_bridge().open_window(slug)
+    except ProviderError as exc:
+        raise ApiError(502, exc.code, exc.message) from exc
+
+
+@app.post("/web-providers/{slug}/hide")
+async def web_provider_hide(slug: str) -> dict[str, Any]:
+    """Hide a signed-in Tauri provider window without closing its session."""
+    try:
+        return await get_web_session_bridge().hide_window(slug)
+    except ProviderError as exc:
+        raise ApiError(502, exc.code, exc.message) from exc
 
 
 @app.get("/settings/keys")

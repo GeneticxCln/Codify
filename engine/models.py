@@ -31,9 +31,10 @@ ProviderProtocol = Literal[
     "antigravity",
     "opencode_cli",
     "claude_cli",
+    "web_session",
 ]
 CLI_PROTOCOLS: frozenset[str] = frozenset({"antigravity", "opencode_cli", "claude_cli"})
-KEYLESS_PROTOCOLS: frozenset[str] = frozenset({"ollama", *CLI_PROTOCOLS})
+KEYLESS_PROTOCOLS: frozenset[str] = frozenset({"ollama", "web_session", *CLI_PROTOCOLS})
 # How much deliberate reasoning a role asks its provider for. None is the provider's own default, which
 # is the only honest setting for a fresh install: a model that has no thinking control is not sent one.
 ThinkingEffort = Literal["low", "medium", "high"]
@@ -319,6 +320,75 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "protocol": "openai_compat",
         "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
         "needs_key": True,
+        "local_only": False,
+    },
+    # Signed-in Tauri WebView session providers (protocol: "web_session"):
+    # manual sign-in inside dedicated zero-capability WebKitGTK windows, no API key,
+    # cloud-backed (refused in Offline mode).
+    "chatgpt_web": {
+        "protocol": "web_session",
+        "base_url": "https://chatgpt.com/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "claude_web": {
+        "protocol": "web_session",
+        "base_url": "https://claude.ai/new",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "deepseek_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.deepseek.com/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "qwen_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.qwen.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "kimi_web": {
+        "protocol": "web_session",
+        "base_url": "https://www.kimi.ai/en",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "zai_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.z.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "minimax_web": {
+        "protocol": "web_session",
+        "base_url": "https://agent.minimax.io/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "tencent_web": {
+        "protocol": "web_session",
+        "base_url": "https://aistudio.tencent.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "freebuff_web": {
+        "protocol": "web_session",
+        "base_url": "https://freebuff.com/chat",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "google_ai_web": {
+        "protocol": "web_session",
+        "base_url": "https://www.google.com/search?udm=50",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "arena_web": {
+        "protocol": "web_session",
+        "base_url": "https://arena.ai/",
+        "needs_key": False,
         "local_only": False,
     },
 }
