@@ -201,5 +201,16 @@ class RuncrateProvider(unittest.TestCase):
         self.assertEqual(ENV_KEY_MAP["runcrate"], ["RUNCRATE_API_KEY"])
 
 
+class AntigravityBuiltinProvider(unittest.TestCase):
+    """Google Antigravity CLI (`agy`) provider: keyless local login, cloud-backed."""
+
+    def test_antigravity_is_a_builtin_keyless_cloud_provider(self) -> None:
+        meta = BUILTIN_PROVIDERS["antigravity"]
+        self.assertEqual(meta["protocol"], "antigravity")
+        self.assertEqual(meta["base_url"], "https://antigravity.google")
+        self.assertFalse(meta["needs_key"])
+        self.assertFalse(meta["local_only"])
+
+
 if __name__ == "__main__":
     unittest.main()

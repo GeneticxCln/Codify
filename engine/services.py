@@ -401,7 +401,7 @@ class AgentRegistryService:
             for slug, protocol in ((cfg.provider, cfg.protocol), (cfg.fallback_provider, cfg.fallback_protocol)):
                 if slug and slug not in status:
                     status[slug] = {
-                        "needs_key": (protocol or "openai_compat") != "ollama",
+                        "needs_key": (protocol or "openai_compat") not in ("ollama", "antigravity"),
                         "has_key": self._keychain.has_provider_key(slug),
                     }
         return status

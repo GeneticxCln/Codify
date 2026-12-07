@@ -23,7 +23,7 @@ AgentRole = Literal[
     "critic",
     "scribe",
 ]
-ProviderProtocol = Literal["anthropic", "openai_compat", "ollama", "google"]
+ProviderProtocol = Literal["anthropic", "openai_compat", "ollama", "google", "antigravity"]
 # How much deliberate reasoning a role asks its provider for. None is the provider's own default, which
 # is the only honest setting for a fresh install: a model that has no thinking control is not sent one.
 ThinkingEffort = Literal["low", "medium", "high"]
@@ -247,6 +247,16 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "protocol": "openai_compat",
         "base_url": "https://api.runcrate.ai/v1",
         "needs_key": True,
+        "local_only": False,
+    },
+    # Google Antigravity CLI (`agy`): uses the user's local `agy` login (no Codify
+    # API key), discovers live models via `agy models`, and runs headless turns in
+    # an isolated temp cwd under `spawn_guard` (`engine/antigravity.py`). Cloud-backed,
+    # so `local_only` stays False and Offline mode refuses it.
+    "antigravity": {
+        "protocol": "antigravity",
+        "base_url": "https://antigravity.google",
+        "needs_key": False,
         "local_only": False,
     },
 }

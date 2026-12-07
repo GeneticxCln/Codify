@@ -31,6 +31,7 @@ from typing import Any
 
 import httpx
 
+from engine.antigravity import find_agy_binary, list_models as list_antigravity_models
 from engine.models import BUILTIN_PROVIDERS
 from engine.providers import (
     ProviderError,
@@ -471,11 +472,19 @@ async def discover_google(target: ProviderTarget, client: httpx.AsyncClient) -> 
     return out[:MAX_MODELS_PER_PROVIDER]
 
 
+async def discover_antigravity(
+    target: ProviderTarget, client: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    del target, client
+    return await asyncio.to_thread(list_antigravity_models, DISCOVERY_TIMEOUT_S)
+
+
 DISCOVERERS = {
     "ollama": discover_ollama,
     "openai_compat": discover_openai_compat,
     "anthropic": discover_anthropic,
     "google": discover_google,
+    "antigravity": discover_antigravity,
 }
 
 
@@ -561,6 +570,18 @@ async def discover_provider(
             ok=False,
             error=f"HTTP {status}{hint}",
             reachable=True,
+            auth_ok=False if is_auth else None,
+            latency_ms=elapsed,
+        )
+    except ProviderError as exc:
+        elapsed = int(round((time.monotonic() - started) * 1000))
+        is_auth = exc.status in (401, 403)
+        return DiscoveryResult(
+            target.provider,
+            target.protocol,
+            ok=False,
+            error=exc.message,
+            reachable=is_auth,
             auth_ok=False if is_auth else None,
             latency_ms=elapsed,
         )
@@ -662,7 +683,7 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
                 # A built-in answers for itself. A custom slug is judged by its wire format,
                 # the way `role_repair.target_needs_key` judges it: the Ollama protocol never
                 # sends a key (and only accepts a loopback endpoint), anything else does.
-                needs_key=bool(builtin.get("needs_key", cfg.protocol != "ollama")),
+                needs_key=bool(builtin.get("needs_key", cfg.protocol not in ("ollama", "antigravity"))),
                 sources=[f"agent:{cfg.role}"],
             )
         )
@@ -682,7 +703,7 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
                     base_url=cfg.fallback_base_url or fb_builtin.get("base_url", ""),
                     api_key=keychain.get_provider_key(fb_provider),
                     needs_key=bool(
-                        fb_builtin.get("needs_key", (cfg.fallback_protocol or "openai_compat") != "ollama")
+                        fb_builtin.get("needs_key", (cfg.fallback_protocol or "openai_compat") not in ("ollama", "antigravity"))
                     ),
                     sources=[f"fallback:{cfg.role}"],
                 )
@@ -690,13 +711,15 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
 
     for slug, meta in BUILTIN_PROVIDERS.items():
         if not meta.get("needs_key"):
+            if meta["protocol"] == "antigravity" and not find_agy_binary():
+                continue
             add(
                 ProviderTarget(
                     provider=slug,
                     protocol=meta["protocol"],
                     base_url=meta["base_url"],
                     needs_key=False,
-                    sources=["local"],
+                    sources=["cli" if meta["protocol"] == "antigravity" else "local"],
                 )
             )
             continue

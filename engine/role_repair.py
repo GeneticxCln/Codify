@@ -145,7 +145,7 @@ def target_needs_key(provider: str, protocol: str | None, keys: dict[str, dict[s
     known = keys.get(provider or "")
     if known is not None:
         return bool(known.get("needs_key"))
-    return (protocol or "") != "ollama"
+    return (protocol or "") not in ("ollama", "antigravity")
 
 
 def needs_key(config: dict[str, Any], keys: dict[str, dict[str, Any]]) -> bool:

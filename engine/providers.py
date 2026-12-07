@@ -436,6 +436,10 @@ def normalize_usage(provider: str, data: dict[str, Any]) -> dict[str, Any] | Non
         return _mk_usage(u.get("promptTokenCount"), u.get("candidatesTokenCount"))
     if provider == "ollama":
         return _mk_usage(data.get("prompt_eval_count"), data.get("eval_count"))
+    if provider == "antigravity":
+        raw_u = data.get("usage")
+        u = raw_u if isinstance(raw_u, dict) else {}
+        return _mk_usage(u.get("input_tokens"), u.get("output_tokens"), u.get("cache_read_tokens"))
     return None
 
 
@@ -2044,7 +2048,10 @@ class Keychain:
         return self.forget(f"providers/{provider}")
 
     def has_provider_key(self, provider: str) -> bool:
-        if provider == "ollama":
+        builtin = BUILTIN_PROVIDERS.get(provider)
+        if builtin is not None and not builtin.get("needs_key", True):
+            return True
+        if provider in ("ollama", "antigravity"):
             return True
         return bool(self.get_provider_key(provider))
 
@@ -2096,4 +2103,8 @@ class ProviderFactory:
             return OllamaProvider(base)
         if config.protocol == "google":
             return GoogleProvider(key, base)
+        if config.protocol == "antigravity":
+            from engine.antigravity import AntigravityProvider
+
+            return AntigravityProvider()
         raise ProviderError("unknown_protocol", f"Unknown protocol {config.protocol}")

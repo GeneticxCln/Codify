@@ -275,6 +275,117 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.code, "provider_unreachable")
         self.assertIn("agy", ctx.exception.message.lower())
 
+    async def test_factory_offline_refusal_usage_normalization_and_catalog_discovery(self) -> None:
+        from engine.model_catalog import ModelCatalogService
+        from engine.models import AgentConfig
+        from engine.providers import Keychain, ProviderFactory, normalize_usage
+
+        keychain = Keychain(secrets_path=self.root / "secrets.json")
+        self.assertTrue(keychain.has_provider_key("antigravity"))
+
+        cfg = AgentConfig(
+            role="planner",
+            display_name="Planner",
+            provider="antigravity",
+            protocol="antigravity",
+            model_name="gemini-4-neon-high",
+        )
+        factory = ProviderFactory(keychain)
+        built = factory.build(cfg)
+        self.assertIsInstance(built, AntigravityProvider)
+
+        # Offline mode MUST refuse Antigravity because it reaches Google's cloud via agy.
+        offline_factory = ProviderFactory(keychain, is_offline=lambda: True)
+        with self.assertRaises(ProviderError) as ctx:
+            offline_factory.build(cfg)
+        self.assertEqual(ctx.exception.code, "offline_mode")
+
+        # Usage normalization includes cache_read_tokens.
+        norm = normalize_usage(
+            "antigravity",
+            {"usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 30}},
+        )
+        assert norm is not None
+        self.assertEqual(norm["input_tokens"], 100)
+        self.assertEqual(norm["output_tokens"], 20)
+        self.assertEqual(norm["cache_read_tokens"], 30)
+
+        # ModelCatalogService auto-discovers live models when agy binary is available
+        class _DummyRegistry:
+            def list_configs(self) -> list[AgentConfig]:
+                return []
+
+        catalog = ModelCatalogService(_DummyRegistry(), keychain)
+        with patch.dict(os.environ, {AGY_BIN_ENV: str(self.fake_bin), "FAKE_AGY_MODE": "ok"}):
+            res = await catalog.get(refresh=True)
+        agy_models = [m for m in res["models"] if m["provider"] == "antigravity"]
+        self.assertEqual([m["id"] for m in agy_models], ["claude-opus-5-5-medium", "gemini-4-neon-high"])
+
+        # Offline mode pauses antigravity discovery cleanly
+        offline_catalog = ModelCatalogService(_DummyRegistry(), keychain, is_offline=lambda: True)
+        with patch.dict(os.environ, {AGY_BIN_ENV: str(self.fake_bin), "FAKE_AGY_MODE": "ok"}):
+            off_res = await offline_catalog.get(refresh=True)
+        agy_prov = next(p for p in off_res["providers"] if p["provider"] == "antigravity")
+        self.assertTrue(agy_prov["offline_skipped"])
+        self.assertFalse(agy_prov["ok"])
+
+    async def test_conductor_executes_codify_skill_via_antigravity_provider(self) -> None:
+        """Prove Antigravity can drive Codify's Conductor and invoke `use_skill` end-to-end."""
+        from engine.conductor import Conductor
+        from engine.skills import load_skills
+        from engine.toolcall import ToolSpec
+
+        # Fake agy switches from tool_call on turn 1 to tool_final on turn 2 via state file.
+        state_file = self.root / "turn_count.txt"
+        multi_script = self.root / "fake_agy_conductor.py"
+        multi_script.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"sf = Path({str(state_file)!r})\n"
+            "turn = int(sf.read_text()) if sf.exists() else 0\n"
+            "sf.write_text(str(turn + 1))\n"
+            "stdin_data = sys.stdin.read()\n"
+            "if turn == 0:\n"
+            "    out = {'text': '', 'tool_calls': [{'name': 'use_skill', 'arguments': {'name': 'blast-radius'}}]}\n"
+            "else:\n"
+            "    assert 'Blast radius' in stdin_data, 'skill body never reached turn 2'\n"
+            "    out = {'text': 'Loaded blast-radius skill and verified.', 'tool_calls': []}\n"
+            "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': json.dumps(out), 'structured_output': out, 'usage': {'input_tokens': 40, 'output_tokens': 10, 'cache_read_tokens': 0}}}), flush=True)\n",
+            encoding="utf-8",
+        )
+        multi_script.chmod(multi_script.stat().st_mode | stat.S_IXUSR)
+
+        skills = load_skills(str(self.root))
+        called: list[str] = []
+
+        async def _use_skill(args: dict[str, Any]) -> str:
+            name = str(args.get("name") or "")
+            called.append(name)
+            sk = skills.get(name)
+            return sk.body if sk is not None else "missing"
+
+        tools = [
+            ToolSpec(
+                name="use_skill",
+                description="Load a Codify skill",
+                parameters={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+            )
+        ]
+        provider = AntigravityProvider(timeout_s=15.0)
+        cond = Conductor(
+            provider=provider,
+            model="gemini-4-neon-high",
+            tools=tools,
+            dispatch={"use_skill": _use_skill},
+            system_prompt="You are Codify.",
+            workspace_root=str(self.root),
+        )
+        with patch.dict(os.environ, {AGY_BIN_ENV: str(multi_script)}):
+            run = await cond.run("Check blast radius of a risky change")
+        self.assertEqual(called, ["blast-radius"])
+        self.assertIn("blast-radius", run)
+
 
 if __name__ == "__main__":
     unittest.main()
