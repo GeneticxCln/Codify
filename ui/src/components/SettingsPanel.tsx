@@ -26,6 +26,7 @@ import { EventRetentionCard } from "./EventRetentionCard";
 import { SuggestionsCard } from "./SuggestionsCard";
 import { EngineRuntimeCard } from "./EngineRuntimeCard";
 import { SelectMenu } from "./SelectMenu";
+import { modelSourceTag, providerLabel } from "../providerLabels";
 import { Sliders, ShieldCheck, Zap, AlertTriangle, Cpu, Wand2, Wrench, Workflow, Save, RotateCcw } from "lucide-react";
 import { readRejection } from "../rejection.ts";
 import { checkpointProblem } from "../layaCheckpoint.ts";
@@ -927,26 +928,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </span>
           )}
         </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <SelectMenu
-            label="Model for every role"
-            value={bulkChoice}
-            onChange={setBulkChoice}
-            mono
-            searchable={models.length > 0}
-            searchPlaceholder="Search discovered models…"
-            className="flex items-center justify-between gap-2 flex-1 min-w-[16rem] bg-codify-surface border border-codify-border rounded-lg px-3 py-1.5 text-xs text-codify-secondary focus:outline-hidden focus:border-codify-accent"
-            options={[
-              {
-                value: "",
-                label: models.length > 0 ? "Choose a discovered model..." : "No models discovered yet",
-              },
-              ...models.map((m) => ({
-                value: `${m.provider}:${m.id}`,
-                label: `${m.provider} · ${m.id}`,
-              })),
-            ]}
-          />
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex-1 min-w-[14rem] max-w-full">
+            <SelectMenu
+              label="Model for every role"
+              value={bulkChoice}
+              onChange={setBulkChoice}
+              mono
+              searchable={models.length > 0}
+              searchPlaceholder="Search models by name, provider, or tag (local, cli, web, api)…"
+              className="flex items-center justify-between gap-2 w-full min-w-0 overflow-hidden bg-codify-surface border border-codify-border rounded-lg px-3 py-1.5 text-xs text-codify-secondary focus:outline-hidden focus:border-codify-accent"
+              options={[
+                {
+                  value: "",
+                  label: models.length > 0 ? "Choose a discovered model..." : "No models discovered yet",
+                },
+                ...models.map((m) => ({
+                  value: `${m.provider}:${m.id}`,
+                  label: `${providerLabel(m.provider) || m.provider} · ${m.name || m.id}`,
+                  tag: modelSourceTag(m),
+                  searchText: `${m.provider} ${m.id} ${m.name} ${m.description ?? ""}`,
+                })),
+              ]}
+            />
+          </div>
           <button
             type="button"
             onClick={applyToEveryRole}

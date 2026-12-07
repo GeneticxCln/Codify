@@ -45,7 +45,8 @@ import {
 } from "../providerSetup";
 import { newCountLabel, newCountTitle } from "../modelFreshness";
 import { providerHealthView } from "../providerHealth";
-import { protocolLabel, providerLabel } from "../providerLabels";
+import { modelSourceTag, protocolLabel, providerLabel } from "../providerLabels";
+import { ModelTagPill } from "./ModelSourceTag";
 
 export interface ProviderRowProps {
   keyStatus: ProviderKeyStatus;
@@ -218,6 +219,7 @@ export const ProviderRow: React.FC<ProviderRowProps> = ({
           <span className="font-semibold text-sm text-codify-primary truncate" title={provider}>
             {providerLabel(provider)}
           </span>
+          <ModelTagPill tag={modelSourceTag({ provider, protocol: keyStatus.protocol })} />
           <span className="text-2xs text-codify-muted truncate" title={keyStatus.protocol}>
             {protocolLabel(keyStatus.protocol)}
           </span>

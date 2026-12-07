@@ -89,6 +89,75 @@ export function isKeylessProtocol(protocol: string | null | undefined): boolean 
   );
 }
 
+/**
+ * The four source categories every model or provider belongs to.
+ *
+ * Displayed as compact pills in model/provider pickers and searchable by tag
+ * (`local`, `cli`, `web`, `api`).
+ */
+export type ModelSourceTag = "local" | "cli" | "web" | "api";
+
+export interface ModelSourceMeta {
+  id: ModelSourceTag;
+  label: string;
+  title: string;
+  tone: "success" | "info" | "warning" | "neutral";
+}
+
+export const MODEL_SOURCE_TAGS: readonly ModelSourceMeta[] = [
+  { id: "local", label: "Local", title: "Local model running on this machine", tone: "success" },
+  { id: "cli", label: "CLI", title: "Local signed-in CLI provider", tone: "info" },
+  { id: "web", label: "Web", title: "Signed-in desktop WebView provider", tone: "warning" },
+  { id: "api", label: "API", title: "Hosted API provider", tone: "neutral" },
+];
+
+const SOURCE_META_BY_ID: Readonly<Record<ModelSourceTag, ModelSourceMeta>> = {
+  local: MODEL_SOURCE_TAGS[0],
+  cli: MODEL_SOURCE_TAGS[1],
+  web: MODEL_SOURCE_TAGS[2],
+  api: MODEL_SOURCE_TAGS[3],
+};
+
+/** Classify a model or provider into its source tag (`local`, `cli`, `web`, or `api`). */
+export function modelSourceTag(input: {
+  provider?: string | null;
+  protocol?: string | null;
+}): ModelSourceTag {
+  const protocol = (input.protocol ?? "").trim().toLowerCase();
+  const provider = (input.provider ?? "").trim().toLowerCase();
+
+  if (
+    protocol === "ollama" ||
+    provider === "ollama" ||
+    provider === "local" ||
+    provider === "lmstudio"
+  ) {
+    return "local";
+  }
+  if (
+    protocol === "antigravity" ||
+    protocol === "opencode_cli" ||
+    protocol === "claude_cli" ||
+    provider === "antigravity" ||
+    provider === "opencode_cli" ||
+    provider === "claude_cli"
+  ) {
+    return "cli";
+  }
+  if (protocol === "web_session" || provider.endsWith("_web")) {
+    return "web";
+  }
+  return "api";
+}
+
+/** Display metadata (label, tooltip, badge tone) for a model or provider's source tag. */
+export function modelSourceMeta(
+  input: ModelSourceTag | { provider?: string | null; protocol?: string | null },
+): ModelSourceMeta {
+  const tag = typeof input === "string" ? input : modelSourceTag(input);
+  return SOURCE_META_BY_ID[tag];
+}
+
 /** The words for a protocol tag. A tag this module does not know is shown as the engine sent it. */
 export function protocolLabel(protocol: string, form: "short" | "long" = "short"): string {
   const known = (PROTOCOL_LABELS as Readonly<Record<string, { short: string; long: string }>>)[protocol];

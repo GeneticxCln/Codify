@@ -34,7 +34,8 @@ import type { ModelOption } from "../types";
 import { MENU_EDGE, MenuPlacement, menuPlacement } from "../modelMenu";
 import { countLabel, searchModels } from "../providerSetup";
 import { newFirst } from "../modelFreshness";
-import { providerLabel } from "../providerLabels";
+import { modelSourceTag, providerLabel } from "../providerLabels";
+import { ModelTagPill } from "./ModelSourceTag";
 
 export interface ModelPickerProps {
   provider: string;
@@ -225,10 +226,11 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
         )}
       </div>
 
-      <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-codify-muted shrink-0 flex items-center gap-2">
-        <span>{countLabel(matches.length, options.length)}</span>
+      <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-codify-muted shrink-0 flex items-center gap-1.5 min-w-0">
+        <span className="truncate min-w-0">{countLabel(matches.length, options.length)}</span>
+        <ModelTagPill tag={modelSourceTag({ provider, protocol: options[0]?.protocol })} />
         {newHere > 0 && (
-          <span className="text-codify-design normal-case tracking-normal font-medium">
+          <span className="text-codify-design normal-case tracking-normal font-medium truncate">
             {newHere} new since you last looked
           </span>
         )}
@@ -248,7 +250,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                 (isNew.has(m.id) ? "\nnew since you last looked" : "")}
               onClick={() => choose(m.id)}
               className={
-                "w-full text-left px-2.5 py-1.5 flex items-center gap-2 text-xs transition-colors cursor-pointer " +
+                "w-full min-w-0 overflow-hidden text-left px-2.5 py-1.5 flex items-center gap-1.5 text-xs transition-colors cursor-pointer " +
                 (m.id === value
                   ? "bg-codify-info/20 text-codify-info-ink font-medium"
                   : "text-codify-secondary hover:bg-codify-raised")

@@ -32,6 +32,8 @@ import {
 } from "lucide-react";
 import { THINKING_CHOICES, thinkingLabel } from "../conductorSettings";
 import { COMPOSER_ANCHOR_ID } from "../composerAnchor";
+import { modelSourceTag, providerLabel, type ModelSourceTag } from "../providerLabels";
+import { ModelTagFilterBar, ModelTagPill, type TagFilterValue } from "./ModelSourceTag";
 
 import { Toggle } from "./ui/Toggle";
 import { Button } from "./ui/Button";
@@ -212,6 +214,7 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
   // on a busy install, so finding one by scrolling is worse than typing a few
   // letters — and the menu stays a short window either way.
   const [modelFilter, setModelFilter] = useState("");
+  const [modelTag, setModelTag] = useState<TagFilterValue>("all");
   // Guards the window between "send pressed" and "isLoading is true".
   const submitInFlight = useRef(false);
   // Which workspace's brand contract the dialog is editing, and its draft. Held
@@ -223,8 +226,20 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
   const [contractSaving, setContractSaving] = useState(false);
 
   useEffect(() => {
-    if (!isModelOpen) setModelFilter("");
+    if (!isModelOpen) {
+      setModelFilter("");
+      setModelTag("all");
+    }
   }, [isModelOpen]);
+
+  const modelTagCounts = React.useMemo(() => {
+    const counts: Partial<Record<ModelSourceTag, number>> = {};
+    for (const m of availableModels) {
+      const t = modelSourceTag(m);
+      counts[t] = (counts[t] ?? 0) + 1;
+    }
+    return counts;
+  }, [availableModels]);
 
   // Roles in use lead, then the models that ran recently (newest first), then
   // every provider — with chat-capable ids first inside each group and non-chat
@@ -235,11 +250,12 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
       isModelOpen
         ? orderModelMenu(availableModels, {
             filter: modelFilter,
+            tag: modelTag,
             selected: selectedModel,
             signals: modelSignals,
           })
         : [],
-    [isModelOpen, availableModels, modelFilter, selectedModel, modelSignals],
+    [isModelOpen, availableModels, modelFilter, modelTag, selectedModel, modelSignals],
   );
 
   const shownModelCount = modelSections.reduce(
@@ -801,11 +817,14 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
                     : "No model"
                 }
               >
-                <Cpu className="w-3.5 h-3.5 text-codify-accent" />
-                <span className="font-medium truncate max-w-[9.375rem]">
+                <Cpu className="w-3.5 h-3.5 text-codify-accent shrink-0" />
+                <span className="font-medium truncate max-w-[9.375rem] min-w-0">
                   {selectedModel ? selectedModel.name : "No model"}
                 </span>
-                <ChevronDown className="w-3 h-3 text-codify-muted" />
+                {selectedModel && (
+                  <ModelTagPill tag={modelSourceTag(selectedModel)} />
+                )}
+                <ChevronDown className="w-3 h-3 text-codify-muted shrink-0" />
               </button>
 
               {/* Model Dropdown — opens UP over the chat; list scrolls, capped to fit */}
@@ -821,7 +840,7 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
                         }
                       : undefined
                   }
-                  className="absolute left-0 bottom-full mb-2 w-80 bg-codify-surface border border-codify-border rounded-xl shadow-2xl p-2.5 z-50"
+                  className="absolute left-0 bottom-full mb-2 w-80 max-w-[calc(100vw-1rem)] bg-codify-surface border border-codify-border rounded-xl shadow-2xl p-2.5 z-50 overflow-hidden"
                 >
                   <div className="flex items-center justify-between px-2 py-1 mb-1">
                     <span className="text-xs font-semibold text-codify-muted uppercase tracking-wider">
@@ -864,13 +883,19 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
                   </p>
 
                   {availableModels.length > 0 && (
-                    <div className="px-1 pb-1">
+                    <div className="px-1 pb-1.5 space-y-1.5">
                       <input
                         type="text"
                         value={modelFilter}
                         onChange={(e) => setModelFilter(e.target.value)}
-                        placeholder={`Filter ${availableModels.length} models…`}
+                        placeholder={`Filter ${availableModels.length} models by name, provider, or tag…`}
                         className="w-full bg-codify-bg border border-codify-border rounded-lg px-2.5 py-1 text-xs text-codify-secondary focus:outline-hidden focus:border-codify-accent"
+                      />
+                      <ModelTagFilterBar
+                        counts={modelTagCounts}
+                        total={availableModels.length}
+                        active={modelTag}
+                        onChange={setModelTag}
                       />
                     </div>
                   )}
@@ -894,23 +919,36 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
 
                     {availableModels.length > 0 && shownModelCount === 0 && (
                       <div className="px-2.5 py-3 text-xs text-codify-muted">
-                        Nothing matches “{modelFilter.trim()}”. Every discovered
+                        Nothing matches
+                        {modelFilter.trim() ? ` “${modelFilter.trim()}”` : ""}
+                        {modelTag !== "all" ? ` in ${modelTag.toUpperCase()}` : ""}. Every discovered
                         model is listed — clear the filter to see them, or set
                         the id below.
                       </div>
                     )}
 
-                    {modelSections.map((section) => (
-                      <div key={section.id} className="pb-1">
+                    {modelSections.map((section) => {
+                      const sectionTag =
+                        !section.pinned && section.models.length > 0
+                          ? modelSourceTag(section.models[0])
+                          : null;
+                      const sectionHeading = section.pinned
+                        ? section.label
+                        : providerLabel(section.label) || section.label;
+                      return (
+                      <div key={section.id} className="pb-1 min-w-0">
                         <div
                           className={
-                            "px-2.5 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider " +
+                            "px-2.5 pt-1.5 pb-0.5 text-2xs font-semibold uppercase tracking-wider flex items-center gap-1.5 min-w-0 " +
                             (section.pinned
                               ? "text-codify-accent"
                               : "text-codify-muted")
                           }
                         >
-                          {section.label} ({section.models.length})
+                          <span className="truncate min-w-0">
+                            {sectionHeading} ({section.models.length})
+                          </span>
+                          {sectionTag && <ModelTagPill tag={sectionTag} />}
                         </div>
                         {section.models.map((m) => {
                           const isCurrent =
@@ -922,6 +960,14 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
                             isDefault:
                               !!defaultModel && defaultModel.id === m.id && defaultModel.provider === m.provider,
                           });
+                          const hasMeta = Boolean(
+                            badges.isDefault ||
+                              badges.roles ||
+                              badges.lastRun ||
+                              badges.notChat ||
+                              badges.context ||
+                              m.description,
+                          );
                           return (
                             <button
                               key={m.provider + ":" + m.id}
@@ -941,35 +987,40 @@ export const BottomCommandBar: React.FC<BottomCommandBarProps> = React.memo(({
                                 setIsModelOpen(false);
                               }}
                               className={
-                                "w-full text-left px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer " +
+                                "w-full min-w-0 overflow-hidden text-left px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer " +
                                 (isCurrent
                                   ? "bg-codify-accent/20 text-codify-accent-ink border-codify-accent/30 font-medium"
                                   : "border-transparent text-codify-secondary hover:bg-codify-raised")
                               }
                             >
-                              {/* Line one is the name and what is true of it, as badges; line two is
-                                  the provider's own description. The description used to sit beside
-                                  the name and was cut to "Local Ollama model…", and was dropped
-                                  altogether whenever a row had a role badge. */}
-                              <span className="flex items-center gap-2">
+                              {/* Line one holds the model name (always truncated cleanly) plus its compact
+                                  source tag and selection checkmark; line two holds role/context badges and
+                                  description so long names never get crushed or push the menu wide. */}
+                              <span className="flex items-center gap-1.5 min-w-0">
                                 <span className="font-semibold truncate flex-1 min-w-0">
                                   {m.name}
                                 </span>
-                                <ModelBadges badges={badges} />
+                                <ModelTagPill tag={modelSourceTag(m)} />
                                 {isCurrent && (
                                   <Check className="w-3 h-3 text-codify-accent shrink-0" />
                                 )}
                               </span>
-                              {m.description && (
-                                <span className="mt-0.5 block truncate text-2xs font-normal text-codify-muted">
-                                  {m.description}
+                              {hasMeta && (
+                                <span className="mt-0.5 flex items-center flex-wrap gap-1 min-w-0">
+                                  <ModelBadges badges={badges} />
+                                  {m.description && (
+                                    <span className="truncate text-2xs font-normal text-codify-muted min-w-0 max-w-full">
+                                      {m.description}
+                                    </span>
+                                  )}
                                 </span>
                               )}
                             </button>
                           );
                         })}
                       </div>
-                    ))}
+                      );
+                    })}
 
                     {/* Providers that answered *nothing* must say why — a silently
                         missing provider looks like a Codify bug. */}
