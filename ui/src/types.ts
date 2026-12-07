@@ -47,7 +47,8 @@ export type ProviderProtocol =
   | "google"
   | "antigravity"
   | "opencode_cli"
-  | "claude_cli";
+  | "claude_cli"
+  | "web_session";
 export type GoalStatus =
   | "PLANNING"
   | "PENDING"

@@ -97,6 +97,11 @@ test("a protocol has a word for a row and the word plus its endpoint for the cho
   assert.equal(protocolLabel("opencode_cli", "long"), "OpenCode CLI (local opencode runtime)");
   assert.equal(protocolLabel("claude_cli"), "Claude Code CLI");
   assert.equal(protocolLabel("claude_cli", "long"), "Claude Code CLI (local claude login)");
+  assert.equal(protocolLabel("web_session"), "Web session");
+  assert.equal(protocolLabel("web_session", "long"), "Web session (signed-in desktop window)");
+  assert.equal(providerLabel("freebuff_web"), "Freebuff");
+  assert.equal(providerLabel("tencent_web"), "Tencent AI Studio");
+  assert.equal(providerLabel("arena_web"), "Arena.ai");
 });
 
 test("a protocol tag the table does not know is shown as the engine sent it", () => {
@@ -113,5 +118,6 @@ test("every protocol the engine can send has a label", () => {
     "ollama",
     "openai_compat",
     "opencode_cli",
+    "web_session",
   ]);
 });

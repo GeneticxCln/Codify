@@ -106,6 +106,7 @@ function defaultBuiltinProtocol(slug: string): ProviderProtocol {
   if (slug === "antigravity") return "antigravity";
   if (slug === "opencode_cli") return "opencode_cli";
   if (slug === "claude_cli") return "claude_cli";
+  if (slug.endsWith("_web")) return "web_session";
   return "openai_compat";
 }
 

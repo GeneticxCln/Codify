@@ -938,6 +938,20 @@ export async function deleteProviderKey(provider: string): Promise<{ removed: bo
   return res.json();
 }
 
+/** Open the dedicated Tauri WebView window for manual sign-in to a `web_session` provider. */
+export async function openWebProviderSignIn(provider: string): Promise<{ open: boolean; visible: boolean; url: string }> {
+  const res = await engineFetch(`/web-providers/${encodeURIComponent(provider)}/open`, { method: "POST" });
+  if (!res.ok) throw new Error(sentenceOf(await res.text().catch(() => "")) || `HTTP ${res.status}`);
+  return res.json();
+}
+
+/** Hide a signed-in `web_session` provider window while keeping its session alive. */
+export async function hideWebProviderWindow(provider: string): Promise<{ open: boolean; visible: boolean; url: string }> {
+  const res = await engineFetch(`/web-providers/${encodeURIComponent(provider)}/hide`, { method: "POST" });
+  if (!res.ok) throw new Error(sentenceOf(await res.text().catch(() => "")) || `HTTP ${res.status}`);
+  return res.json();
+}
+
 export async function saveProviderKey(provider: string, api_key: string): Promise<void> {
   const base = `http://127.0.0.1:${currentEngine.port}`;
   const res = await fetch(`${base}/settings/keys`, {

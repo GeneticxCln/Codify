@@ -70,6 +70,8 @@ export interface ProviderRowProps {
    */
   onRemoveKey?: (provider: string) => Promise<{ removed: boolean }>;
   onApplyModel: (provider: string, model: string, roles: AgentRole[]) => Promise<void>;
+  onOpenWebSignIn?: (provider: string) => Promise<void>;
+  onHideWebWindow?: (provider: string) => Promise<void>;
   onRefresh?: (provider: string) => void;
   refreshing?: boolean;
   savingKey?: boolean;
@@ -85,6 +87,8 @@ export const ProviderRow: React.FC<ProviderRowProps> = ({
   onSaveKey,
   onRemoveKey,
   onApplyModel,
+  onOpenWebSignIn,
+  onHideWebWindow,
   onRefresh,
   refreshing = false,
   savingKey = false,
@@ -99,8 +103,10 @@ export const ProviderRow: React.FC<ProviderRowProps> = ({
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeNote, setRemoveNote] = useState<string | null>(null);
+  const [openingWindow, setOpeningWindow] = useState(false);
 
   const { provider, needs_key: needsKey, has_key: hasKey } = keyStatus;
+  const isWebSession = keyStatus.protocol === "web_session";
   const health = providerHealthView(status, { hasKey, needsKey });
   /**
    * Counted against what the reader has actually been shown, not against the
@@ -296,6 +302,41 @@ export const ProviderRow: React.FC<ProviderRowProps> = ({
                 ) : null}
                 {savingKey ? "" : keySaved ? "Saved" : "Save"}
               </button>
+            </div>
+          ) : isWebSession ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={openingWindow || !onOpenWebSignIn}
+                onClick={async () => {
+                  if (!onOpenWebSignIn) return;
+                  setOpeningWindow(true);
+                  setError(null);
+                  try {
+                    await onOpenWebSignIn(provider);
+                  } catch (err: any) {
+                    setError(err?.message || `Could not open ${providerLabel(provider)} sign-in window`);
+                  } finally {
+                    setOpeningWindow(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-codify-accent text-codify-bg hover:brightness-110 disabled:opacity-40 transition-colors"
+              >
+                {openingWindow ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                Sign in / Open Window
+              </button>
+              {onHideWebWindow && (
+                <button
+                  type="button"
+                  onClick={() => void onHideWebWindow(provider).catch(() => {})}
+                  className="px-2.5 py-1.5 rounded-lg text-2xs border border-codify-border text-codify-muted hover:text-codify-primary transition-colors"
+                >
+                  Hide
+                </button>
+              )}
+              <span className="text-2xs text-codify-muted">
+                Manual login at <span className="font-mono">{keyStatus.base_url}</span>
+              </span>
             </div>
           ) : (
             <p className="text-2xs text-codify-muted flex items-center gap-1.5">

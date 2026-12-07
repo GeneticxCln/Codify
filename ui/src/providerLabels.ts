@@ -37,6 +37,17 @@ const BRANDS: Readonly<Record<string, string>> = {
   zai: "Z.AI",
   minimax: "MiniMax",
   tencent: "Tencent Hunyuan",
+  chatgpt_web: "ChatGPT Web",
+  claude_web: "Claude Web",
+  deepseek_web: "DeepSeek Web",
+  qwen_web: "Qwen Web",
+  kimi_web: "Kimi Web",
+  zai_web: "Z.AI Web",
+  minimax_web: "MiniMax Web",
+  tencent_web: "Tencent AI Studio",
+  freebuff_web: "Freebuff",
+  google_ai_web: "Google AI Mode",
+  arena_web: "Arena.ai",
 };
 
 /** `my-gateway` → "My Gateway": a slug nobody told this module about, made readable and no more. */
@@ -64,6 +75,7 @@ export const PROTOCOL_LABELS: Readonly<Record<ProviderProtocol, { short: string;
   antigravity: { short: "Antigravity CLI", long: "Antigravity CLI (local agy login)" },
   opencode_cli: { short: "OpenCode CLI", long: "OpenCode CLI (local opencode runtime)" },
   claude_cli: { short: "Claude Code CLI", long: "Claude Code CLI (local claude login)" },
+  web_session: { short: "Web session", long: "Web session (signed-in desktop window)" },
 };
 
 /** Whether a wire protocol authenticates locally without a Codify API key. */
@@ -72,7 +84,8 @@ export function isKeylessProtocol(protocol: string | null | undefined): boolean 
     protocol === "ollama" ||
     protocol === "antigravity" ||
     protocol === "opencode_cli" ||
-    protocol === "claude_cli"
+    protocol === "claude_cli" ||
+    protocol === "web_session"
   );
 }
 

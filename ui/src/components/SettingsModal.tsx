@@ -9,7 +9,14 @@ import {
   RecentRunModel,
   SettingsTab,
 } from "../types";
-import { deleteProviderKey, fetchModelCatalog, fetchProviderKeys, saveProviderKey } from "../api";
+import {
+  deleteProviderKey,
+  fetchModelCatalog,
+  fetchProviderKeys,
+  hideWebProviderWindow,
+  openWebProviderSignIn,
+  saveProviderKey,
+} from "../api";
 import { SettingsPanel } from "./SettingsPanel";
 import { AppearancePane } from "./AppearancePane";
 import { AudioPane } from "./AudioPane";
@@ -630,6 +637,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       return result;
                     }}
                     onApplyModel={applyModel}
+                    onOpenWebSignIn={async (provider) => {
+                      await openWebProviderSignIn(provider);
+                    }}
+                    onHideWebWindow={async (provider) => {
+                      await hideWebProviderWindow(provider);
+                    }}
                     onRefresh={() => loadCatalog(true)}
                     refreshing={catalogLoading}
                     savingKey={saving[k.provider]}
