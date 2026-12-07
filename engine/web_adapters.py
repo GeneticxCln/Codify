@@ -336,13 +336,22 @@ function harvest(obj) {{
     for (const item of obj) {{
       if (typeof item === "string") addModel(item, item);
       else if (item && typeof item === "object") {{
-        if (Array.isArray(item.models)) harvest(item.models);
+        if (Array.isArray(item.models)) {{
+          if (cfg.slug === "arena_web" && item.arena) {{
+            const arenaName = String(item.arena).toLowerCase();
+            if (!["text", "chat", "code", "webdev", "search"].includes(arenaName)) continue;
+          }}
+          harvest(item.models);
+          continue;
+        }}
         if (item.is_hidden) continue;
         if (cfg.slug === "arena_web" && ("userSelectable" in item || "user_selectable" in item)) {{
           const sel = item.userSelectable ?? item.user_selectable;
           if (!(sel === true || sel === 1 || String(sel).toLowerCase() === "true")) continue;
         }}
-        const id = item.slug || item.id || item.modelId || item.model_id || item.model || item.name;
+        const id = cfg.slug === "arena_web"
+          ? (item.publicName || item.displayName || item.slug || item.id || item.name)
+          : (item.slug || item.id || item.modelId || item.model_id || item.model || item.name);
         const label = item.displayName || item.title || item.publicName || item.name || id;
         if (id) addModel(id, label);
       }}
