@@ -42,7 +42,7 @@ from engine.stats import build_overview, normalize_window
 from engine.trace import TraceService
 from engine.surfaces import SurfaceAnswer, SurfaceBridge, SurfaceWindow
 from engine.web_fetch import parse_hosts
-from engine.web_session import WebBridgeAnswer, get_web_session_bridge
+from engine.web_session import WebBridgeAnswer, WebSessionBridge, set_web_session_bridge
 from engine.webview_bridge import BridgeAnswer, WebviewBridge
 from engine.metrics import (
     STAGE_SUCCESS_OUTCOMES,
@@ -310,6 +310,8 @@ async def _serve(app: FastAPI, keychain: Keychain, conn: sqlite3.Connection) -> 
     # instance, shared: the routes and the executor's `read_page` must be
     # looking at the same pending set, or a read waits on a future nobody holds.
     app.state.bridge = WebviewBridge()
+    app.state.web_sessions = WebSessionBridge()
+    set_web_session_bridge(app.state.web_sessions)
     # The same, for the surfaces the app window itself owns (the editor): the window polls `/surfaces/next`.
     app.state.surfaces = SurfaceBridge()
     app.state.loop = asyncio.get_running_loop()
@@ -428,6 +430,7 @@ async def _serve(app: FastAPI, keychain: Keychain, conn: sqlite3.Connection) -> 
         yield
     finally:
         app.state.bridge.close()
+        set_web_session_bridge(None)
         app.state.surfaces.close()
         await asyncio.to_thread(app.state.recorder.discard)
         # Stopped before the database closes, and before the socket does: a task
@@ -977,19 +980,29 @@ async def bridge_answer(request: Request, body: BridgeAnswer) -> dict[str, Any]:
     return {"accepted": accepted}
 
 
+def _web_sessions(request: Request) -> WebSessionBridge:
+    """The signed-in web-provider bridge, mirroring `_bridge(request)` so non-lifespan tests stay isolated."""
+    bridge: WebSessionBridge | None = getattr(request.app.state, "web_sessions", None)
+    if bridge is None:
+        bridge = WebSessionBridge()
+        request.app.state.web_sessions = bridge
+    return bridge
+
+
 @app.get("/web-providers/bridge/next")
 async def web_provider_bridge_next(
+    request: Request,
     wait: float = Query(20.0, ge=0.0, le=60.0),
 ) -> dict[str, Any]:
     """Long-poll for the Tauri shell's `provider_webview` host."""
-    req = await get_web_session_bridge().next_request(wait_s=wait)
+    req = await _web_sessions(request).next_request(wait_s=wait)
     return {"request": req}
 
 
 @app.post("/web-providers/bridge/answer")
-async def web_provider_bridge_answer(body: WebBridgeAnswer) -> dict[str, Any]:
+async def web_provider_bridge_answer(body: WebBridgeAnswer, request: Request) -> dict[str, Any]:
     """Deliver a Tauri `provider_webview` reply back to the waiting engine call."""
-    return {"accepted": get_web_session_bridge().deliver_answer(body)}
+    return {"accepted": _web_sessions(request).deliver_answer(body)}
 
 
 @app.post("/web-providers/{slug}/open")
@@ -998,16 +1011,16 @@ async def web_provider_open(slug: str, request: Request) -> dict[str, Any]:
     if _is_offline_mode(getattr(request.app.state, "settings", None)):
         raise ApiError(409, "offline_mode", "Offline mode is active — remote sign-in windows are paused.")
     try:
-        return await get_web_session_bridge().open_window(slug)
+        return await _web_sessions(request).open_window(slug)
     except ProviderError as exc:
         raise ApiError(502, exc.code, exc.message) from exc
 
 
 @app.post("/web-providers/{slug}/hide")
-async def web_provider_hide(slug: str) -> dict[str, Any]:
+async def web_provider_hide(slug: str, request: Request) -> dict[str, Any]:
     """Hide a signed-in Tauri provider window without closing its session."""
     try:
-        return await get_web_session_bridge().hide_window(slug)
+        return await _web_sessions(request).hide_window(slug)
     except ProviderError as exc:
         raise ApiError(502, exc.code, exc.message) from exc
 
