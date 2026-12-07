@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.providers import BaseProvider, ProviderError, redact_secrets
+from engine.replies import extract_json
 from engine.sandbox import SandboxService
 from engine.spawn_guard import guarded_argv, guarded_env
 from engine.toolcall import ToolCall, ToolReply, ToolSpec, coerce_arguments, synth_call_id
@@ -106,12 +107,16 @@ def _spawn_agy(
     stdin_bytes: bytes | None = None,
     timeout_s: float = DEFAULT_TURN_TIMEOUT_S,
     on_stdout_line: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[int, list[str], str]:
     """Run one guarded `agy` subprocess in `cwd`, streaming stdout lines within `timeout_s`.
 
     This is the sole `subprocess.Popen` site for Antigravity, registered in
     `GUARDED_SPAWN_SITES` (`tests/test_no_unguarded_spawns.py`).
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return -15, [], "cancelled"
+
     proc = subprocess.Popen(  # noqa: S603
         guarded_argv(argv),
         cwd=cwd,
@@ -126,11 +131,21 @@ def _spawn_agy(
     stderr_chunks: list[bytes] = []
     done_event = threading.Event()
     fired_timeout = threading.Event()
+    fired_cancel = threading.Event()
 
     def _watch_timeout() -> None:
         if not done_event.wait(timeout_s):
             fired_timeout.set()
             _kill_group(proc)
+
+    def _watch_cancel() -> None:
+        if cancel_event is None:
+            return
+        while not done_event.is_set():
+            if cancel_event.wait(0.05):
+                fired_cancel.set()
+                _kill_group(proc)
+                return
 
     def _drain_stderr() -> None:
         pipe = proc.stderr
@@ -161,9 +176,12 @@ def _spawn_agy(
                 pass
 
     timer_thread = threading.Thread(target=_watch_timeout, daemon=True)
+    cancel_thread = threading.Thread(target=_watch_cancel, daemon=True) if cancel_event is not None else None
     stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
     stdin_thread = threading.Thread(target=_write_stdin, daemon=True)
     timer_thread.start()
+    if cancel_thread is not None:
+        cancel_thread.start()
     stderr_thread.start()
     stdin_thread.start()
 
@@ -184,6 +202,8 @@ def _spawn_agy(
     finally:
         done_event.set()
         timer_thread.join(timeout=1.0)
+        if cancel_thread is not None:
+            cancel_thread.join(timeout=1.0)
         stderr_thread.join(timeout=1.0)
         stdin_thread.join(timeout=1.0)
         for pipe in (proc.stdout, proc.stderr):
@@ -194,6 +214,8 @@ def _spawn_agy(
                     pass
 
     stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+    if fired_cancel.is_set() or (cancel_event is not None and cancel_event.is_set()):
+        return rc, stdout_lines, "cancelled"
     if fired_timeout.is_set():
         raise ProviderError(
             "provider_unreachable",
@@ -282,7 +304,10 @@ def _tool_reply_json_schema(tools: list[ToolSpec]) -> dict[str, Any]:
         "properties": {
             "text": {
                 "type": "string",
-                "description": "Final prose reply to the user when tool_calls is empty; empty string while calling tools.",
+                "description": (
+                    "Complete plain-prose reply when tool_calls is empty, or a concise "
+                    "progress update and running summary of key findings when invoking tools."
+                ),
             },
             "tool_calls": {
                 "type": "array",
@@ -334,13 +359,18 @@ def _format_tool_turn_prompt(
             )
 
     instructions = (
-        f"{_NO_BUILTIN_TOOLS_PREFACE}\n\n"
-        "You are driving Codify's Conductor loop. You MUST respond ONLY with a JSON object matching the "
+        _NO_BUILTIN_TOOLS_PREFACE
+        + "\n\n"
+        + "You are driving Codify's Conductor loop. You MUST respond ONLY with a JSON object matching the "
         "enforced schema: {\"text\": string, \"tool_calls\": [{\"name\": string, \"arguments\": object}]}.\n"
-        "- To call one or more Codify tools (including `use_skill` to read any Codify skill), populate `tool_calls` "
-        "with exact names from `codify_tools` and leave `text` empty.\n"
-        "- When you are ready to answer the user directly without further tool calls, set `tool_calls` to [] and "
-        "put your complete plain-prose reply in `text`.\n"
+        "- To call Codify tools (including `use_skill` to read any Codify skill), populate `tool_calls` "
+        "with exact names from `codify_tools` (prefer focused batches of 3-6 targeted calls per turn) and put "
+        "a concise 1-2 sentence progress note + key findings so far in `text` (shown live to the user and "
+        "preserved even if older tool outputs are trimmed).\n"
+        "- Do NOT re-call tools or re-read files that already ran earlier in `<conversation_transcript>` "
+        "(even if an earlier output was omitted) unless you need a specific unread line range.\n"
+        "- When you have enough evidence to answer, set `tool_calls` to [] and put your complete plain-prose "
+        "reply in `text`.\n"
         "- NEVER invoke Antigravity's own built-in tools; only emit Codify tool names in `tool_calls`."
     )
     sections = [
@@ -365,7 +395,10 @@ def _extract_tool_reply(
             if isinstance(parsed, dict):
                 payload = parsed
         except ValueError:
-            payload = None
+            with contextlib.suppress(Exception):
+                extracted = extract_json(fallback_text, expect=("tool_calls", "text"))
+                if isinstance(extracted, dict):
+                    payload = extracted
 
     if payload is None:
         return ToolReply(text=fallback_text.strip(), tool_calls=[])
@@ -387,7 +420,7 @@ def _extract_tool_reply(
 
     text = str(payload.get("text") or "").strip()
     if parsed_calls:
-        return ToolReply(text="", tool_calls=parsed_calls)
+        return ToolReply(text=text, tool_calls=parsed_calls)
     return ToolReply(text=text or fallback_text.strip(), tool_calls=[])
 
 
@@ -409,6 +442,7 @@ class AntigravityProvider(BaseProvider):
         json_schema: dict[str, Any] | None = None,
         thinking_effort: str | None = None,
         stream_text_deltas: bool = True,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         binary = find_agy_binary()
         if not binary:
@@ -436,7 +470,7 @@ class AntigravityProvider(BaseProvider):
                 _STRICT_SETTINGS_JSON,
             ]
             effort = (thinking_effort or "").strip().lower()
-            if effort in _VALID_EFFORTS:
+            if effort in _VALID_EFFORTS and not clean_model.lower().endswith(f"-{effort}"):
                 argv.extend(["--effort", effort])
             if json_schema is not None:
                 argv.extend(["--json-schema", json.dumps(json_schema, separators=(",", ":"))])
@@ -476,7 +510,10 @@ class AntigravityProvider(BaseProvider):
                 stdin_bytes=stdin_payload,
                 timeout_s=self._timeout_s,
                 on_stdout_line=_on_line,
+                cancel_event=cancel_event,
             )
+        if cancel_event is not None and cancel_event.is_set():
+            return {"status": "CANCELLED", "response": ""}
 
         if result_obj is None:
             # Fallback: scan lines from the end in case a single JSON envelope was printed.
@@ -517,6 +554,30 @@ class AntigravityProvider(BaseProvider):
         self._report_usage("antigravity", result_obj)
         return result_obj
 
+    async def _run_turn(
+        self,
+        prompt: str,
+        model: str,
+        *,
+        json_schema: dict[str, Any] | None = None,
+        thinking_effort: str | None = None,
+        stream_text_deltas: bool = True,
+    ) -> dict[str, Any]:
+        cancel_event = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                self._run_turn_sync,
+                prompt,
+                model,
+                json_schema=json_schema,
+                thinking_effort=thinking_effort,
+                stream_text_deltas=stream_text_deltas,
+                cancel_event=cancel_event,
+            )
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
+
     async def complete(
         self,
         system_prompt: str,
@@ -531,8 +592,7 @@ class AntigravityProvider(BaseProvider):
         thinking_effort: str | None = None,
     ) -> str:
         prompt = _format_completion_prompt(system_prompt, user_prompt)
-        result = await asyncio.to_thread(
-            self._run_turn_sync,
+        result = await self._run_turn(
             prompt,
             model,
             json_schema=json_schema,
@@ -559,8 +619,7 @@ class AntigravityProvider(BaseProvider):
     ) -> ToolReply:
         prompt = _format_tool_turn_prompt(system_prompt, messages, tools)
         schema = _tool_reply_json_schema(tools)
-        result = await asyncio.to_thread(
-            self._run_turn_sync,
+        result = await self._run_turn(
             prompt,
             model,
             json_schema=schema,

@@ -25,6 +25,7 @@ import { COMPOSER_ANCHOR_ID } from "../composerAnchor";
 import {
   isConversationalTurn,
   turnAlerts,
+  turnLiveActivity,
   turnLiveText,
   turnQuestion,
   turnReply,
@@ -397,6 +398,7 @@ const TurnExchange: React.FC<{
   const live = reply === null ? turnLiveText(msg.events) : null;
   const alerts = turnAlerts(msg.events);
   const active = isGoalActive(msg.goal?.status);
+  const liveActivity = active && reply === null ? turnLiveActivity(msg.events) : null;
   const compactions = (msg.events ?? []).filter((ev) => ev.type === "session_compacted");
 
   return (
@@ -411,9 +413,36 @@ const TurnExchange: React.FC<{
         {reply ?? live ? (
           <Markdown text={(reply ?? live) as string} onOpenLink={onOpenLink} />
         ) : active ? (
-          <span className="text-codify-muted italic animate-pulse">Thinking…</span>
+          <span className="inline-flex items-center gap-2 text-codify-muted italic animate-pulse">
+            <span className="w-1.5 h-1.5 rounded-full bg-codify-info" aria-hidden="true" />
+            {liveActivity ? `${liveActivity.latest}…` : "Thinking…"}
+          </span>
         ) : (
           <span className="text-codify-muted">(no answer)</span>
+        )}
+        {active && reply === null && (live !== null || liveActivity !== null) && (
+          <div
+            data-live-activity="true"
+            className="mt-2 pt-2 border-t border-codify-border/60 flex flex-col gap-1 text-2xs text-codify-muted"
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-codify-info animate-pulse shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {liveActivity
+                  ? `${liveActivity.latest} · ${liveActivity.steps} ${liveActivity.steps === 1 ? "step" : "steps"}`
+                  : "Working…"}
+              </span>
+            </div>
+            {liveActivity && liveActivity.recent.length > 1 && (
+              <div className="pl-3.5 space-y-0.5 font-mono text-[11px] opacity-75">
+                {liveActivity.recent.slice(0, -1).map((step, idx) => (
+                  <div key={`${idx}-${step}`} className="truncate">
+                    ✓ {step}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
       {/* The conductor asked something and nothing has followed: its options, as buttons. Pressing one is

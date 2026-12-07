@@ -25,7 +25,7 @@ registerTsx();
 
 // Dynamic, and after the hook: a static import is hoisted and resolved before
 // `registerTsx()` has run, which fails with ERR_UNKNOWN_FILE_EXTENSION.
-const { isConversationalTurn, turnAlerts, turnLiveText, turnReply } = await import(
+const { isConversationalTurn, turnAlerts, turnLiveActivity, turnLiveText, turnReply } = await import(
   "../src/turnTranscript.ts"
 );
 const { ChatTimeline } = await import("../src/components/ChatTimeline.tsx");
@@ -369,4 +369,33 @@ test("a finished chat message offers Delete, and one still being answered does n
   // A turn with a live driver is stopped with Cancel; deleting it would leave a coroutine writing events for rows
   // that no longer exist, which the engine refuses anyway.
   assert.doesNotMatch(timeline(reply, { status: "PLANNING" }), /aria-label="Delete message"/);
+});
+
+test("an active turn surfaces live tool activity and clears it once the final reply arrives", () => {
+  const toolEvents = [
+    event(1, "model_delta", { role: "conductor", text: "Starting audit." }),
+    event(2, "log", { level: "info", message: 'conductor called use_skill({"name": "security-review"})' }),
+    event(3, "log", { level: "info", message: 'conductor called read_file({"path": "arena/code_graph.py"})' }),
+  ];
+  const activity = turnLiveActivity(toolEvents);
+  assert.deepEqual(activity, {
+    latest: "Reading arena/code_graph.py",
+    steps: 2,
+    recent: ["Loading security-review skill", "Reading arena/code_graph.py"],
+  });
+
+  const activeMarkup = timeline(toolEvents, { status: "PLANNING" });
+  assert.match(activeMarkup, /data-live-activity="true"/);
+  assert.match(text(activeMarkup), /Starting audit\./);
+  assert.match(text(activeMarkup), /Reading arena\/code_graph\.py · 2 steps/);
+  assert.match(text(activeMarkup), /Loading security-review skill/);
+
+  // Once the turn finishes with a reply, the live activity strip disappears completely.
+  const finishedMarkup = timeline(
+    [...toolEvents, event(4, "log", { level: "info", message: "Audit complete.", turn: true })],
+    { status: "COMPLETED" },
+  );
+  assert.doesNotMatch(finishedMarkup, /data-live-activity="true"/);
+  assert.doesNotMatch(text(finishedMarkup), /Reading arena\/code_graph\.py/);
+  assert.match(text(finishedMarkup), /Audit complete\./);
 });

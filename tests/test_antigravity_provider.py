@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -69,7 +71,7 @@ if mode == "auth_error":
 
 if mode == "tool_call":
     structured = {{
-        "text": "",
+        "text": "Loading the blast-radius skill before inspecting callers.",
         "tool_calls": [
             {{"name": "use_skill", "arguments": {{"name": "blast-radius"}}}},
             {{"name": "unoffered_secret_tool", "arguments": {{}}}},
@@ -178,7 +180,7 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
             text = await provider.complete(
                 "Be concise.",
                 "Say hello",
-                "gemini-4-neon-high",
+                "gemini-4-neon-medium",
                 0.2,
                 256,
                 thinking_effort="high",
@@ -195,6 +197,19 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
         self.assertIn("--effort", argv)
         self.assertIn("high", argv)
         self.assertNotIn("--dangerously-skip-permissions", argv)
+
+        # Redundant --effort matching model suffix is omitted to avoid double-thinking
+        with patch.dict(os.environ, env):
+            await provider.complete(
+                "Be concise.",
+                "Say hello",
+                "gemini-4-neon-high",
+                0.2,
+                256,
+                thinking_effort="high",
+            )
+        logged_same = json.loads(self.log_file.read_text(encoding="utf-8"))
+        self.assertNotIn("--effort", logged_same["argv"])
         # Prompt must travel via stdin NDJSON, never on argv
         self.assertFalse(any("Say hello" in tok for tok in argv))
         stdin_obj = json.loads(logged["stdin"].strip())
@@ -239,10 +254,11 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
                 0.2,
                 512,
             )
-        # Offered `use_skill` is kept; unoffered `unoffered_secret_tool` is dropped!
+        # Offered `use_skill` is kept; unoffered `unoffered_secret_tool` is dropped;
+        # companion progress text is preserved so Conductor.on_text updates the UI live.
         self.assertEqual([c.name for c in reply.tool_calls], ["use_skill"])
         self.assertEqual(reply.tool_calls[0].arguments, {"name": "blast-radius"})
-        self.assertEqual(reply.text, "")
+        self.assertEqual(reply.text, "Loading the blast-radius skill before inspecting callers.")
 
         deltas: list[str] = []
         provider.on_delta = deltas.append
@@ -266,6 +282,34 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
                 await provider.complete("sys", "hi", "gemini-4-neon-high", 0.0, 32)
         self.assertEqual(ctx.exception.code, "provider_unreachable")
         self.assertIn("timed out", ctx.exception.message)
+
+    async def test_cancel_kills_running_agy_subprocess_promptly(self) -> None:
+        provider = AntigravityProvider(timeout_s=30.0)
+        with patch.dict(os.environ, {AGY_BIN_ENV: str(self.fake_bin), "FAKE_AGY_MODE": "sleep"}):
+            t0 = time.monotonic()
+            task = asyncio.create_task(provider.complete("sys", "hi", "gemini-4-neon-high", 0.0, 32))
+            await asyncio.sleep(0.25)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 3.0)
+
+    def test_extract_tool_reply_parses_fenced_fallback_json(self) -> None:
+        from engine.antigravity import _extract_tool_reply
+
+        tools = [
+            ToolSpec(
+                name="use_skill",
+                description="Read a skill",
+                parameters={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+            )
+        ]
+        fenced = '```json\n{"text": "Loading skill.", "tool_calls": [{"name": "use_skill", "arguments": {"name": "health-review"}}]}\n```'
+        reply = _extract_tool_reply(None, fenced, tools)
+        self.assertEqual(reply.text, "Loading skill.")
+        self.assertEqual([c.name for c in reply.tool_calls], ["use_skill"])
+        self.assertEqual(reply.tool_calls[0].arguments, {"name": "health-review"})
 
     async def test_missing_binary_raises_clear_provider_error(self) -> None:
         provider = AntigravityProvider(timeout_s=5.0)
@@ -347,7 +391,7 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
             "sf.write_text(str(turn + 1))\n"
             "stdin_data = sys.stdin.read()\n"
             "if turn == 0:\n"
-            "    out = {'text': '', 'tool_calls': [{'name': 'use_skill', 'arguments': {'name': 'blast-radius'}}]}\n"
+            "    out = {'text': 'Checking blast-radius guidelines...', 'tool_calls': [{'name': 'use_skill', 'arguments': {'name': 'blast-radius'}}]}\n"
             "else:\n"
             "    assert 'Blast radius' in stdin_data, 'skill body never reached turn 2'\n"
             "    out = {'text': 'Loaded blast-radius skill and verified.', 'tool_calls': []}\n"
@@ -373,6 +417,7 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
             )
         ]
         provider = AntigravityProvider(timeout_s=15.0)
+        seen_progress: list[str] = []
         cond = Conductor(
             provider=provider,
             model="gemini-4-neon-high",
@@ -380,11 +425,13 @@ class TestAntigravityProvider(unittest.IsolatedAsyncioTestCase):
             dispatch={"use_skill": _use_skill},
             system_prompt="You are Codify.",
             workspace_root=str(self.root),
+            on_text=seen_progress.append,
         )
         with patch.dict(os.environ, {AGY_BIN_ENV: str(multi_script)}):
             run = await cond.run("Check blast radius of a risky change")
         self.assertEqual(called, ["blast-radius"])
         self.assertIn("blast-radius", run)
+        self.assertEqual(seen_progress[0], "Checking blast-radius guidelines...")
 
 
 if __name__ == "__main__":
