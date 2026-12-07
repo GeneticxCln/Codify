@@ -23,7 +23,17 @@ AgentRole = Literal[
     "critic",
     "scribe",
 ]
-ProviderProtocol = Literal["anthropic", "openai_compat", "ollama", "google", "antigravity"]
+ProviderProtocol = Literal[
+    "anthropic",
+    "openai_compat",
+    "ollama",
+    "google",
+    "antigravity",
+    "opencode_cli",
+    "claude_cli",
+]
+CLI_PROTOCOLS: frozenset[str] = frozenset({"antigravity", "opencode_cli", "claude_cli"})
+KEYLESS_PROTOCOLS: frozenset[str] = frozenset({"ollama", *CLI_PROTOCOLS})
 # How much deliberate reasoning a role asks its provider for. None is the provider's own default, which
 # is the only honest setting for a fresh install: a model that has no thinking control is not sent one.
 ThinkingEffort = Literal["low", "medium", "high"]
@@ -257,6 +267,58 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "protocol": "antigravity",
         "base_url": "https://antigravity.google",
         "needs_key": False,
+        "local_only": False,
+    },
+    # OpenCode local CLI (`opencode`): discovers live models via `opencode models`
+    # (including free/local models configured in the user's OpenCode CLI) and runs
+    # isolated headless turns via `opencode run --standalone --format json`.
+    "opencode_cli": {
+        "protocol": "opencode_cli",
+        "base_url": "https://opencode.ai",
+        "needs_key": False,
+        "local_only": False,
+    },
+    # Claude Code local CLI (`claude`): uses the user's local `claude auth login`
+    # session and runs isolated headless turns via `claude --print --output-format stream-json`.
+    "claude_cli": {
+        "protocol": "claude_cli",
+        "base_url": "https://claude.ai",
+        "needs_key": False,
+        "local_only": False,
+    },
+    # Qwen (Alibaba Cloud DashScope International OpenAI-compatible API).
+    "qwen": {
+        "protocol": "openai_compat",
+        "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Kimi (Moonshot AI OpenAI-compatible API).
+    "kimi": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.moonshot.ai/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Z.AI / GLM (Zhipu International OpenAI-compatible API).
+    "zai": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.z.ai/api/paas/v4",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # MiniMax International OpenAI-compatible API.
+    "minimax": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.minimax.io/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Tencent Hunyuan OpenAI-compatible API.
+    "tencent": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "needs_key": True,
         "local_only": False,
     },
 }

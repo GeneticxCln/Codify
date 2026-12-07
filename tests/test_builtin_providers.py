@@ -212,5 +212,36 @@ class AntigravityBuiltinProvider(unittest.TestCase):
         self.assertFalse(meta["local_only"])
 
 
+class LocalCliAndArenaVendorProviders(unittest.TestCase):
+    """Phase 1 CLI providers (`opencode_cli`, `claude_cli`) and Phase 2 OpenAI-compat built-ins."""
+
+    def test_cli_providers_are_keyless_and_non_local(self) -> None:
+        for slug in ("opencode_cli", "claude_cli"):
+            with self.subTest(provider=slug):
+                meta = BUILTIN_PROVIDERS[slug]
+                self.assertEqual(meta["protocol"], slug)
+                self.assertFalse(meta["needs_key"])
+                self.assertFalse(meta["local_only"])
+
+    def test_arena_vendor_api_builtins_use_openai_compat_with_env_keys(self) -> None:
+        from engine.providers import ENV_KEY_MAP
+
+        expected = {
+            "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "kimi": "https://api.moonshot.ai/v1",
+            "zai": "https://api.z.ai/api/paas/v4",
+            "minimax": "https://api.minimax.io/v1",
+            "tencent": "https://api.hunyuan.cloud.tencent.com/v1",
+        }
+        for slug, url in expected.items():
+            with self.subTest(provider=slug):
+                meta = BUILTIN_PROVIDERS[slug]
+                self.assertEqual(meta["protocol"], "openai_compat")
+                self.assertEqual(meta["base_url"], url)
+                self.assertTrue(meta["needs_key"])
+                self.assertFalse(meta["local_only"])
+                self.assertTrue(ENV_KEY_MAP.get(slug))
+
+
 if __name__ == "__main__":
     unittest.main()

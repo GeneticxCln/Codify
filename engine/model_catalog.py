@@ -32,7 +32,9 @@ from typing import Any
 import httpx
 
 from engine.antigravity import find_agy_binary, list_models as list_antigravity_models
-from engine.models import BUILTIN_PROVIDERS
+from engine.claude_cli import find_claude_binary, list_models as list_claude_cli_models
+from engine.models import BUILTIN_PROVIDERS, CLI_PROTOCOLS, KEYLESS_PROTOCOLS
+from engine.opencode_cli import find_opencode_binary, list_models as list_opencode_cli_models
 from engine.providers import (
     ProviderError,
     is_local_endpoint,
@@ -479,12 +481,28 @@ async def discover_antigravity(
     return await asyncio.to_thread(list_antigravity_models, DISCOVERY_TIMEOUT_S)
 
 
+async def discover_opencode_cli(
+    target: ProviderTarget, client: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    del target, client
+    return await asyncio.to_thread(list_opencode_cli_models, DISCOVERY_TIMEOUT_S)
+
+
+async def discover_claude_cli(
+    target: ProviderTarget, client: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    del target, client
+    return await asyncio.to_thread(list_claude_cli_models, DISCOVERY_TIMEOUT_S)
+
+
 DISCOVERERS = {
     "ollama": discover_ollama,
     "openai_compat": discover_openai_compat,
     "anthropic": discover_anthropic,
     "google": discover_google,
     "antigravity": discover_antigravity,
+    "opencode_cli": discover_opencode_cli,
+    "claude_cli": discover_claude_cli,
 }
 
 
@@ -683,7 +701,7 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
                 # A built-in answers for itself. A custom slug is judged by its wire format,
                 # the way `role_repair.target_needs_key` judges it: the Ollama protocol never
                 # sends a key (and only accepts a loopback endpoint), anything else does.
-                needs_key=bool(builtin.get("needs_key", cfg.protocol not in ("ollama", "antigravity"))),
+                needs_key=bool(builtin.get("needs_key", cfg.protocol not in KEYLESS_PROTOCOLS)),
                 sources=[f"agent:{cfg.role}"],
             )
         )
@@ -703,7 +721,7 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
                     base_url=cfg.fallback_base_url or fb_builtin.get("base_url", ""),
                     api_key=keychain.get_provider_key(fb_provider),
                     needs_key=bool(
-                        fb_builtin.get("needs_key", (cfg.fallback_protocol or "openai_compat") not in ("ollama", "antigravity"))
+                        fb_builtin.get("needs_key", (cfg.fallback_protocol or "openai_compat") not in KEYLESS_PROTOCOLS)
                     ),
                     sources=[f"fallback:{cfg.role}"],
                 )
@@ -711,15 +729,20 @@ def _targets(registry: Any, keychain: Any) -> list[ProviderTarget]:
 
     for slug, meta in BUILTIN_PROVIDERS.items():
         if not meta.get("needs_key"):
-            if meta["protocol"] == "antigravity" and not find_agy_binary():
+            proto = meta["protocol"]
+            if proto == "antigravity" and not find_agy_binary():
+                continue
+            if proto == "opencode_cli" and not find_opencode_binary():
+                continue
+            if proto == "claude_cli" and not find_claude_binary():
                 continue
             add(
                 ProviderTarget(
                     provider=slug,
-                    protocol=meta["protocol"],
+                    protocol=proto,
                     base_url=meta["base_url"],
                     needs_key=False,
-                    sources=["cli" if meta["protocol"] == "antigravity" else "local"],
+                    sources=["cli" if proto in CLI_PROTOCOLS else "local"],
                 )
             )
             continue

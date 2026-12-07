@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from engine.models import BUILTIN_PROVIDERS
+from engine.models import BUILTIN_PROVIDERS, KEYLESS_PROTOCOLS
 
 # A failed discovery proves nothing, so it never makes a role repairable. Treating
 # "the provider did not answer" as "your model is gone" would repoint roles over a
@@ -145,7 +145,7 @@ def target_needs_key(provider: str, protocol: str | None, keys: dict[str, dict[s
     known = keys.get(provider or "")
     if known is not None:
         return bool(known.get("needs_key"))
-    return (protocol or "") not in ("ollama", "antigravity")
+    return (protocol or "") not in KEYLESS_PROTOCOLS
 
 
 def needs_key(config: dict[str, Any], keys: dict[str, dict[str, Any]]) -> bool:

@@ -33,7 +33,9 @@ import tempfile
 
 from engine import home
 from engine.antigravity import AGY_BIN_ENV
+from engine.claude_cli import CLAUDE_BIN_ENV
 from engine.laya import SDK_DEVICE_ENV, SDK_DISABLE_ENV, SDK_TIMEOUT_ENV, SDK_WARM_ENV
+from engine.opencode_cli import OPENCODE_BIN_ENV
 from engine.spawn_guard import ENV_PARENT_PID as ENV_SANDBOX_PARENT_PID
 from engine.watchdog import ENV_PARENT_PID
 
@@ -92,9 +94,10 @@ _LOCAL_GIT_ENV = (
 
 
 def pin_antigravity_cli_off() -> None:
-    """Keep tests from discovering or spawning a developer's real `agy` CLI unless a test opts in."""
-    if AGY_BIN_ENV not in os.environ:
-        os.environ[AGY_BIN_ENV] = ""
+    """Keep tests from discovering or spawning local CLI providers unless a test opts in."""
+    for env_var in (AGY_BIN_ENV, OPENCODE_BIN_ENV, CLAUDE_BIN_ENV):
+        if env_var not in os.environ:
+            os.environ[env_var] = ""
 
 
 def drop_inherited_repository() -> None:
