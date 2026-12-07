@@ -12,8 +12,8 @@ import { providerLabel, protocolLabel, PROTOCOL_LABELS } from "../src/providerLa
 
 test("the providers the app ships are written as their brands write them", () => {
   assert.deepEqual(
-    ["openai", "openrouter", "deepseek", "nvidia", "opencode", "kilo", "axforge", "runcrate", "groq", "google", "anthropic", "ollama"].map(providerLabel),
-    ["OpenAI", "OpenRouter", "DeepSeek", "NVIDIA", "OpenCode", "Kilo Gateway", "AxForge", "Runcrate", "Groq", "Google", "Anthropic", "Ollama"],
+    ["openai", "openrouter", "deepseek", "nvidia", "opencode", "kilo", "axforge", "runcrate", "groq", "google", "anthropic", "ollama", "antigravity"].map(providerLabel),
+    ["OpenAI", "OpenRouter", "DeepSeek", "NVIDIA", "OpenCode", "Kilo Gateway", "AxForge", "Runcrate", "Groq", "Google", "Anthropic", "Ollama", "Antigravity"],
   );
 });
 
@@ -49,6 +49,8 @@ test("a protocol has a word for a row and the word plus its endpoint for the cho
   assert.equal(protocolLabel("anthropic", "long"), "Anthropic (v1/messages)");
   assert.equal(protocolLabel("google"), "Google Gemini");
   assert.equal(protocolLabel("ollama", "long"), "Ollama (api/generate)");
+  assert.equal(protocolLabel("antigravity"), "Antigravity CLI");
+  assert.equal(protocolLabel("antigravity", "long"), "Antigravity CLI (local agy login)");
 });
 
 test("a protocol tag the table does not know is shown as the engine sent it", () => {
@@ -57,5 +59,5 @@ test("a protocol tag the table does not know is shown as the engine sent it", ()
 });
 
 test("every protocol the engine can send has a label", () => {
-  assert.deepEqual(Object.keys(PROTOCOL_LABELS).sort(), ["anthropic", "google", "ollama", "openai_compat"]);
+  assert.deepEqual(Object.keys(PROTOCOL_LABELS).sort(), ["anthropic", "antigravity", "google", "ollama", "openai_compat"]);
 });

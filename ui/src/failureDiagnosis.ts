@@ -119,7 +119,11 @@ export function diagnoseFailure(facts: FailureFacts): Verdict[] {
     });
   }
 
-  const needsKey = keys ? keys.needs_key : config ? config.protocol !== "ollama" : false;
+  const needsKey = keys
+    ? keys.needs_key
+    : config
+      ? config.protocol !== "ollama" && config.protocol !== "antigravity"
+      : false;
   if (config && needsKey && keys && !keys.has_key) {
     verdicts.push({
       level: "blocker",

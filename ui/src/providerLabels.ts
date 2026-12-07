@@ -29,6 +29,7 @@ const BRANDS: Readonly<Record<string, string>> = {
   google: "Google",
   anthropic: "Anthropic",
   ollama: "Ollama",
+  antigravity: "Antigravity",
 };
 
 /** `my-gateway` → "My Gateway": a slug nobody told this module about, made readable and no more. */
@@ -53,6 +54,7 @@ export const PROTOCOL_LABELS: Readonly<Record<ProviderProtocol, { short: string;
   anthropic: { short: "Anthropic", long: "Anthropic (v1/messages)" },
   ollama: { short: "Ollama", long: "Ollama (api/generate)" },
   google: { short: "Google Gemini", long: "Google Gemini (v1beta)" },
+  antigravity: { short: "Antigravity CLI", long: "Antigravity CLI (local agy login)" },
 };
 
 /** The words for a protocol tag. A tag this module does not know is shown as the engine sent it. */
