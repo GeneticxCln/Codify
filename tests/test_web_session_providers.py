@@ -79,6 +79,9 @@ class TestWebSessionProviders(unittest.IsolatedAsyncioTestCase):
         arena_models_js = build_list_models_js(arena)
         self.assertIn("userSelectable", arena_models_js)
         self.assertIn('"blocks"', arena_models_js)
+        # Must not false-trigger on invisible reCAPTCHA v3 anchor/badge iframes
+        self.assertIn('iframe[src*="recaptcha"][src*="bframe"]', arena_models_js)
+        self.assertNotIn('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"]', arena_models_js)
 
         kimi = WEB_ADAPTERS["kimi_web"]
         self.assertIn('div.chat-input-editor[contenteditable="true"]', kimi.composer_selectors)

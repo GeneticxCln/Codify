@@ -233,6 +233,41 @@ def get_web_adapter(slug: str) -> WebSiteAdapter | None:
     return WEB_ADAPTERS.get((slug or "").strip().lower())
 
 
+_CHALLENGE_DETECTOR_JS = """
+function hasVisibleComposer() {
+  for (const sel of (cfg.composers || [])) {
+    const el = document.querySelector(sel);
+    if (el && el.offsetParent !== null) return true;
+  }
+  return false;
+}
+function hasBlockingChallenge() {
+  const t = String(document.title || "").toLowerCase();
+  if (t.includes("just a moment") || t.includes("attention required")) return true;
+  const bodyTxt = String((document.body && document.body.innerText) || "").slice(0, 1200).toLowerCase();
+  if (bodyTxt.includes("verify you are human")) return true;
+  // Ignore invisible reCAPTCHA v3 background anchor/badge iframes (e.g. on arena.ai);
+  // only flag a visible interactive reCAPTCHA v2 bframe challenge dialog.
+  const bframes = document.querySelectorAll('iframe[src*="recaptcha"][src*="bframe"]');
+  for (const fr of bframes) {
+    const st = window.getComputedStyle(fr);
+    const r = fr.getBoundingClientRect();
+    if (st.display !== "none" && st.visibility !== "hidden" && parseFloat(st.opacity || "1") > 0 && r.width >= 200 && r.height >= 200) {
+      return true;
+    }
+  }
+  if (!hasVisibleComposer()) {
+    const cf = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
+    if (cf && cf.offsetParent !== null) {
+      const r = cf.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+  }
+  return false;
+}
+""".strip()
+
+
 def build_auth_check_js(adapter: WebSiteAdapter) -> str:
     """Build an inspection script that detects signed-in state or manual login/verification gates."""
     cfg = json.dumps(
@@ -245,22 +280,12 @@ def build_auth_check_js(adapter: WebSiteAdapter) -> str:
 const cfg = {cfg};
 const href = String(location.href || "");
 const lowHref = href.toLowerCase();
-const title = String(document.title || "").toLowerCase();
-const bodyText = String((document.body && document.body.innerText) || "").slice(0, 1200).toLowerCase();
-const challenged =
-  title.includes("just a moment") ||
-  title.includes("attention required") ||
-  bodyText.includes("verify you are human") ||
-  Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"]'));
-if (challenged) {{
+{_CHALLENGE_DETECTOR_JS}
+if (hasBlockingChallenge()) {{
   return {{ ok: true, signed_in: false, needs_sign_in: true, url: href, reason: "Human verification required — open the sign-in window to complete it manually." }};
 }}
 const onLoginUrl = cfg.signedOutHints.some((h) => lowHref.includes(h));
-let hasComposer = false;
-for (const sel of cfg.composers) {{
-  const el = document.querySelector(sel);
-  if (el && el.offsetParent !== null) {{ hasComposer = true; break; }}
-}}
+const hasComposer = hasVisibleComposer();
 const signedIn = !onLoginUrl && hasComposer;
 return {{
   ok: true,
@@ -288,11 +313,8 @@ def build_list_models_js(adapter: WebSiteAdapter) -> str:
 const cfg = {cfg};
 const href = String(location.href || "");
 const lowHref = href.toLowerCase();
-const title = String(document.title || "").toLowerCase();
-if (
-  title.includes("just a moment") ||
-  Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"]'))
-) {{
+{_CHALLENGE_DETECTOR_JS}
+if (hasBlockingChallenge()) {{
   return {{ ok: false, signed_in: false, needs_sign_in: true, error: "Complete verification manually in the provider window.", models: [] }};
 }}
 if (cfg.signedOutHints.some((h) => lowHref.includes(h))) {{
@@ -412,11 +434,8 @@ def build_send_turn_js(adapter: WebSiteAdapter, prompt: str, model: str) -> str:
 const cfg = {cfg};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const href = String(location.href || "").toLowerCase();
-const title = String(document.title || "").toLowerCase();
-if (
-  title.includes("just a moment") ||
-  Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"]'))
-) {{
+{_CHALLENGE_DETECTOR_JS}
+if (hasBlockingChallenge()) {{
   return {{ ok: false, needs_sign_in: true, error: "Human verification required in " + cfg.name + " window — open it to verify manually." }};
 }}
 if (cfg.signedOutHints.some((h) => href.includes(h))) {{
