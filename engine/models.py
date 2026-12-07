@@ -375,7 +375,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
     },
     "freebuff_web": {
         "protocol": "web_session",
-        "base_url": "https://freebuff.com/chat",
+        "base_url": "https://freebuff.com/app",
         "needs_key": False,
         "local_only": False,
     },
@@ -387,7 +387,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
     },
     "arena_web": {
         "protocol": "web_session",
-        "base_url": "https://arena.ai/",
+        "base_url": "https://arena.ai/?mode=direct",
         "needs_key": False,
         "local_only": False,
     },

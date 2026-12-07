@@ -342,15 +342,28 @@ def extract_tool_reply(
     """Validate a CLI structured JSON tool reply against Codify's offered `tools`."""
     payload: dict[str, Any] | None = structured if isinstance(structured, dict) else None
     if payload is None and fallback_text.strip():
-        try:
-            parsed = json.loads(fallback_text.strip())
-            if isinstance(parsed, dict):
-                payload = parsed
-        except ValueError:
-            with contextlib.suppress(Exception):
-                extracted = extract_json(fallback_text, expect=("tool_calls", "text"))
-                if isinstance(extracted, dict):
-                    payload = extracted
+        candidates = [fallback_text.strip()]
+        normalized = (
+            fallback_text.strip()
+            .replace("\u201c", '"')
+            .replace("\u201d", '"')
+            .replace("\u2018", "'")
+            .replace("\u2019", "'")
+        )
+        if normalized != candidates[0]:
+            candidates.append(normalized)
+        for cand in candidates:
+            try:
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict):
+                    payload = parsed
+                    break
+            except ValueError:
+                with contextlib.suppress(Exception):
+                    extracted = extract_json(cand, expect=("tool_calls", "text"))
+                    if isinstance(extracted, dict):
+                        payload = extracted
+                        break
 
     if payload is None:
         return ToolReply(text=fallback_text.strip(), tool_calls=[])

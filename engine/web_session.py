@@ -154,6 +154,15 @@ class WebSessionBridge:
 
 
 _ACTIVE_BRIDGE: WebSessionBridge | None = None
+_SLUG_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _slug_lock(slug: str) -> asyncio.Lock:
+    lock = _SLUG_LOCKS.get(slug)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SLUG_LOCKS[slug] = lock
+    return lock
 
 
 def get_web_session_bridge() -> WebSessionBridge:
@@ -289,12 +298,13 @@ class WebSessionProvider(BaseProvider):
     async def _send_prompt(self, prompt: str, model: str) -> str:
         bridge = self._active_bridge()
         script = build_send_turn_js(self._adapter, prompt, model)
-        res = await bridge.eval_js(
-            self._adapter.slug,
-            script,
-            timeout_s=self._timeout_s,
-            open_if_missing=True,
-        )
+        async with _slug_lock(self._adapter.slug):
+            res = await bridge.eval_js(
+                self._adapter.slug,
+                script,
+                timeout_s=self._timeout_s,
+                open_if_missing=True,
+            )
         if not res.get("ok"):
             err = redact_secrets(str(res.get("error") or f"{self._adapter.name} failed to answer"))
             status_code = 401 if res.get("needs_sign_in") else None

@@ -76,16 +76,36 @@ class TestWebSessionProviders(unittest.IsolatedAsyncioTestCase):
 
         arena = WEB_ADAPTERS["arena_web"]
         self.assertIn("mode=direct", arena.origin)
+        self.assertIn('div[contenteditable="true"]', arena.composer_selectors)
         arena_models_js = build_list_models_js(arena)
         self.assertIn("userSelectable", arena_models_js)
         self.assertIn('"blocks"', arena_models_js)
         # Must not false-trigger on invisible reCAPTCHA v3 anchor/badge iframes
         self.assertIn('iframe[src*="recaptcha"][src*="bframe"]', arena_models_js)
         self.assertNotIn('iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"]', arena_models_js)
+        arena_turn_js = build_send_turn_js(arena, "hello", "Max")
+        self.assertIn("/nextjs-api/stream/", arena_turn_js)
+        self.assertIn("box.isConnected", arena_turn_js)
+        self.assertIn("isPlaceholderText", arena_turn_js)
+
+        ds_turn_js = build_send_turn_js(WEB_ADAPTERS["deepseek_web"], "hello", "default")
+        self.assertIn("/api/v0/chat/history_messages", ds_turn_js)
 
         kimi = WEB_ADAPTERS["kimi_web"]
         self.assertIn('div.chat-input-editor[contenteditable="true"]', kimi.composer_selectors)
         self.assertIn(".send-button-container:not(.disabled)", kimi.send_selectors)
+
+        # Claude Web renders JSON in Markdown with typographic smart quotes — must still unwrap cleanly.
+        from engine.cli_provider import extract_tool_reply
+
+        unwrapped = extract_tool_reply(
+            None,
+            "\u201c{\u201ctext\u201d: \u201cCODIFY READY\u201d, \u201ctool_calls\u201d: []}\u201d".strip("\u201c\u201d"),
+            [],
+            id_prefix="web",
+        )
+        self.assertEqual(unwrapped.text, "CODIFY READY")
+        self.assertEqual(unwrapped.tool_calls, [])
 
     async def test_unattached_bridge_reports_clear_error_and_offline_refuses(self) -> None:
         with self.assertRaises(ProviderError) as ctx:

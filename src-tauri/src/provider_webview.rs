@@ -255,8 +255,38 @@ fn configure_linux_provider_webview(win: &WebviewWindow, title: &str) {
     use gtk::prelude::{Cast, ContainerExt, GtkWindowExt, WidgetExt};
     use webkit2gtk::{
         NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt,
-        PolicyDecisionType, SettingsExt, URIRequestExt, UserContentManagerExt, WebView, WebViewExt,
+        PolicyDecisionType, SettingsExt, URIRequestExt, UserContentInjectedFrames,
+        UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
     };
+
+    const HIDDEN_RAF_SHIM_JS: &str = r#"(function() {
+  if (window.__codifyRafPatched) return;
+  window.__codifyRafPatched = true;
+  window.__codifyRafActive = false;
+  const origRAF = window.requestAnimationFrame.bind(window);
+  const origCAF = window.cancelAnimationFrame.bind(window);
+  const timers = new Map();
+  let nextId = 900000000;
+  window.requestAnimationFrame = function(cb) {
+    if (!document.hidden) return origRAF(cb);
+    const id = ++nextId;
+    const delay = window.__codifyRafActive ? 16 : 250;
+    const t = setTimeout(function() {
+      timers.delete(id);
+      try { cb(performance.now()); } catch (_) {}
+    }, delay);
+    timers.set(id, t);
+    return id;
+  };
+  window.cancelAnimationFrame = function(id) {
+    if (timers.has(id)) {
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+      return;
+    }
+    return origCAF(id);
+  };
+})();"#;
 
     let win_for_visible = win.clone();
     let popup_title = format!("{title} — Sign In");
@@ -267,6 +297,14 @@ fn configure_linux_provider_webview(win: &WebviewWindow, title: &str) {
             settings.set_javascript_can_open_windows_automatically(true);
         }
         if let Some(ucm) = inner.user_content_manager() {
+            let raf_script = UserScript::new(
+                HIDDEN_RAF_SHIM_JS,
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::Start,
+                &[],
+                &[],
+            );
+            ucm.add_script(&raf_script);
             let _ = ucm.register_script_message_handler(NATIVE_HANDLER_NAME);
             ucm.connect_script_message_received(Some(NATIVE_HANDLER_NAME), |_ucm, js_result| {
                 if let Some(js_val) = js_result.js_value() {
