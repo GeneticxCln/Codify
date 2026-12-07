@@ -32,6 +32,7 @@ import shutil
 import tempfile
 
 from engine import home
+from engine.antigravity import AGY_BIN_ENV
 from engine.laya import SDK_DEVICE_ENV, SDK_DISABLE_ENV, SDK_TIMEOUT_ENV, SDK_WARM_ENV
 from engine.spawn_guard import ENV_PARENT_PID as ENV_SANDBOX_PARENT_PID
 from engine.watchdog import ENV_PARENT_PID
@@ -65,6 +66,7 @@ def activate() -> str:
     disarm_parent_watchdogs()
     drop_inherited_repository()
     pin_laya_sdk_off()
+    pin_antigravity_cli_off()
     quiet_slow_callback_notes()
 
     if home.is_isolated() or os.environ.get(home.ENV_DB):
@@ -87,6 +89,12 @@ _LOCAL_GIT_ENV = (
     "GIT_SHALLOW_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
 )
+
+
+def pin_antigravity_cli_off() -> None:
+    """Keep tests from discovering or spawning a developer's real `agy` CLI unless a test opts in."""
+    if AGY_BIN_ENV not in os.environ:
+        os.environ[AGY_BIN_ENV] = ""
 
 
 def drop_inherited_repository() -> None:
