@@ -59,7 +59,10 @@ import {
   Trash2,
   Radio,
   Archive,
+  Copy,
 } from "lucide-react";
+import { useClipboardRecorder } from "../clipboardContext";
+import { copySchemeText } from "../scheme";
 import { readRejection } from "../rejection.ts";
 import { answersToRead, type AutoReadMemory } from "../speech.ts";
 import { SpeakButton } from "./SpeakButton";
@@ -374,6 +377,42 @@ const CompactionMarker: React.FC<{ event: Event }> = ({ event }) => {
   );
 };
 
+/** Copy one finished assistant reply to the clipboard (with WebKitGTK fallback + clipboard history). */
+const CopyReplyButton: React.FC<{ text: string }> = ({ text }) => {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const record = useClipboardRecorder();
+
+  const onCopy = async (): Promise<void> => {
+    const clipboard =
+      typeof navigator !== "undefined" && navigator.clipboard
+        ? navigator.clipboard.writeText.bind(navigator.clipboard)
+        : undefined;
+    const outcome = await copySchemeText(text, {
+      writeText: clipboard,
+      document: typeof document !== "undefined" ? document : undefined,
+    });
+    if (outcome !== "failed") record(text, "selection");
+    setState(outcome === "failed" ? "failed" : "copied");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1800);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onCopy()}
+      aria-label="Copy reply"
+      title={state === "copied" ? "Copied to clipboard" : "Copy this answer"}
+      className="flex shrink-0 whitespace-nowrap items-center gap-1.5 text-2xs text-codify-muted hover:text-codify-info transition-colors"
+    >
+      {state === "copied" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
+    </button>
+  );
+};
+
 const TurnExchange: React.FC<{
   msg: ChatMessage;
   /** This message's recording panel is open. */
@@ -483,7 +522,12 @@ const TurnExchange: React.FC<{
       )}
       {/* Only the finished answer: the streamed snapshot is still changing, and a voice reading a
           draft that is then replaced is a voice that said the wrong thing. */}
-      {reply !== null && <SpeakButton id={msg.id} text={reply} autoPlay={autoRead} />}
+      {reply !== null && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <SpeakButton id={msg.id} text={reply} autoPlay={autoRead} />
+          <CopyReplyButton text={reply} />
+        </div>
+      )}
       {/* A turn can be recorded like any other goal, so the recording stays
           reachable from the turn's own card. Nothing to arm: a turn spends its
           life between PLANNING and COMPLETED, and the composer is where its

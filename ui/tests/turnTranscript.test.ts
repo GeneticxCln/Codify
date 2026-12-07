@@ -398,4 +398,7 @@ test("an active turn surfaces live tool activity and clears it once the final re
   assert.doesNotMatch(finishedMarkup, /data-live-activity="true"/);
   assert.doesNotMatch(text(finishedMarkup), /Reading arena\/code_graph\.py/);
   assert.match(text(finishedMarkup), /Audit complete\./);
+  // Copy button sits beside Read aloud on finished answers, and not before a reply exists.
+  assert.match(finishedMarkup, /aria-label="Copy reply"/);
+  assert.doesNotMatch(activeMarkup, /aria-label="Copy reply"/);
 });
