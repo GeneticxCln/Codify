@@ -64,6 +64,26 @@ class TestWebSessionProviders(unittest.IsolatedAsyncioTestCase):
             self.assertIn("credentials", build_list_models_js(adapter))
             self.assertIn("needs_sign_in", build_send_turn_js(adapter, "hello", "default"))
 
+    def test_chatgpt_arena_kimi_adapter_regressions(self) -> None:
+        cg = WEB_ADAPTERS["chatgpt_web"]
+        cg_models_js = build_list_models_js(cg)
+        self.assertIn("/api/auth/session", cg_models_js)
+        self.assertIn("Bearer ", cg_models_js)
+        self.assertIn("is_hidden", cg_models_js)
+        self.assertIn("button#composer-submit-button", cg.send_selectors)
+        cg_turn_js = build_send_turn_js(cg, "hello", "gpt-5")
+        self.assertIn('execCommand("insertText"', cg_turn_js)
+
+        arena = WEB_ADAPTERS["arena_web"]
+        self.assertIn("mode=direct", arena.origin)
+        arena_models_js = build_list_models_js(arena)
+        self.assertIn("userSelectable", arena_models_js)
+        self.assertIn('"blocks"', arena_models_js)
+
+        kimi = WEB_ADAPTERS["kimi_web"]
+        self.assertIn('div.chat-input-editor[contenteditable="true"]', kimi.composer_selectors)
+        self.assertIn(".send-button-container:not(.disabled)", kimi.send_selectors)
+
     async def test_unattached_bridge_reports_clear_error_and_offline_refuses(self) -> None:
         with self.assertRaises(ProviderError) as ctx:
             await list_web_models("chatgpt_web", bridge=self.bridge)

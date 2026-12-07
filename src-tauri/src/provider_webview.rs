@@ -7,24 +7,33 @@
 //! - Sessions live in persistent WebKit storage under `<CODIFY_HOME>/provider-webviews/<slug>`
 //!   so manual logins survive restarts. External browser cookies are never scraped.
 //! - Sign-in and human verification challenges are strictly manual: `open` shows and
-//!   focuses the real WebKitGTK window for the user.
+//!   focuses the real WebKitGTK window for the user, and HTTPS OAuth popups (e.g.
+//!   Google Sign-In on Kimi/ChatGPT/Claude) are allowed within the same WebKit session.
 //! - Closing a provider window hides it instead of destroying the signed-in session.
-//! - Answers travel strictly as bounded UTF-8 JSON chunks over the existing zero-capability
-//!   `codify-bridge://reply/<id>/<seq>/<last>/<chunk>` scheme (`webview_bridge::deliver`).
+//! - On Linux, replies arrive directly over WebKitGTK's native `UserContentManager`
+//!   script message handler (`codifyProvider`), which is immune to strict site CSPs
+//!   (ChatGPT, Arena.ai, Claude) while carrying bounded JSON text only. Non-Linux
+//!   targets fall back to `codify-bridge://reply/...`.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+use tokio::sync::{mpsc, oneshot};
 
-use crate::webview_bridge::{self, BridgeRequest, BRIDGE_SCHEME, CHUNK_CHARS};
+use crate::webview_bridge::{self, BridgeRequest, BRIDGE_SCHEME, CHUNK_CHARS, MAX_REPLY_CHARS};
 
 /// Prefix for every provider webview window label.
 pub const PROVIDER_LABEL_PREFIX: &str = "provider-";
+
+/// Native WebKitGTK script message handler name registered on provider webviews.
+const NATIVE_HANDLER_NAME: &str = "codifyProvider";
 
 /// Minimum and maximum wall-clock timeouts accepted for a provider JS evaluation.
 const MIN_EVAL_TIMEOUT_MS: u64 = 5_000;
@@ -33,6 +42,54 @@ const DEFAULT_EVAL_TIMEOUT_MS: u64 = 90_000;
 
 /// Maximum JS payload accepted from the local authenticated engine.
 const MAX_SCRIPT_CHARS: usize = 256 * 1024;
+
+static NATIVE_PENDING: Mutex<Option<HashMap<String, oneshot::Sender<String>>>> = Mutex::new(None);
+
+fn with_native_pending<T>(f: impl FnOnce(&mut HashMap<String, oneshot::Sender<String>>) -> T) -> T {
+    let mut guard = NATIVE_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    f(map)
+}
+
+fn begin_native(id: &str) -> oneshot::Receiver<String> {
+    let (tx, rx) = oneshot::channel();
+    with_native_pending(|map| {
+        map.insert(id.to_string(), tx);
+    });
+    rx
+}
+
+fn abandon_native(id: &str) {
+    with_native_pending(|map| {
+        map.remove(id);
+    });
+}
+
+/// Deliver a JSON envelope `{"id":"<req_id>","payload":<value>}` posted by WebKitGTK's
+/// native `window.webkit.messageHandlers.codifyProvider.postMessage(...)`.
+pub fn deliver_native_reply(raw: &str) -> bool {
+    if raw.len() > MAX_REPLY_CHARS {
+        return false;
+    }
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    let Some(id) = parsed.get("id").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let payload = parsed
+        .get("payload")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let sender = with_native_pending(|map| map.remove(id));
+    match sender {
+        Some(tx) => tx.send(payload.to_string()).is_ok(),
+        None => false,
+    }
+}
 
 /// One bridge request polled from `GET /web-providers/bridge/next`.
 #[derive(Debug, Clone, Deserialize)]
@@ -124,7 +181,8 @@ fn provider_data_dir(slug: &str) -> PathBuf {
 }
 
 /// Wrap an async JS snippet so its resolved JSON object travels back over
-/// `codify-bridge://reply/<id>/<seq>/<last>/<chunk>`.
+/// WebKitGTK's CSP-proof native `codifyProvider` message handler (falling back
+/// to `codify-bridge://reply/...` when unavailable).
 pub fn wrap_eval_script(request_id: &str, body_js: &str) -> Result<String, String> {
     if request_id.is_empty()
         || request_id.len() > 128
@@ -139,10 +197,13 @@ pub fn wrap_eval_script(request_id: &str, body_js: &str) -> Result<String, Strin
         .map_err(|e| format!("failed to encode request id: {e}"))?;
     let scheme_lit = serde_json::to_string(BRIDGE_SCHEME)
         .map_err(|e| format!("failed to encode bridge scheme: {e}"))?;
+    let handler_lit = serde_json::to_string(NATIVE_HANDLER_NAME)
+        .map_err(|e| format!("failed to encode handler name: {e}"))?;
     Ok(format!(
         r#"(function() {{
   const __id = {id_lit};
   const __scheme = {scheme_lit};
+  const __handler = {handler_lit};
   const __chunkSize = {CHUNK_CHARS};
   let __sent = false;
   function __sendChunk(url) {{
@@ -153,9 +214,17 @@ pub fn wrap_eval_script(request_id: &str, body_js: &str) -> Result<String, Strin
   function __reply(obj) {{
     if (__sent) return;
     __sent = true;
+    const safeObj = obj === undefined ? null : obj;
+    try {{
+      const mh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[__handler];
+      if (mh && typeof mh.postMessage === "function") {{
+        mh.postMessage(JSON.stringify({{ id: __id, payload: safeObj }}));
+        return;
+      }}
+    }} catch (_) {{}}
     let payload = "";
     try {{
-      payload = encodeURIComponent(JSON.stringify(obj === undefined ? null : obj));
+      payload = encodeURIComponent(JSON.stringify(safeObj));
     }} catch (err) {{
       payload = encodeURIComponent(JSON.stringify({{ ok: false, error: String(err) }}));
     }}
@@ -177,6 +246,108 @@ pub fn wrap_eval_script(request_id: &str, body_js: &str) -> Result<String, Strin
 }})();"#
     ))
 }
+
+#[cfg(target_os = "linux")]
+fn configure_linux_provider_webview(win: &WebviewWindow, title: &str) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gtk::prelude::{Cast, ContainerExt, GtkWindowExt, WidgetExt};
+    use webkit2gtk::{
+        NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt,
+        PolicyDecisionType, SettingsExt, URIRequestExt, UserContentManagerExt, WebView, WebViewExt,
+    };
+
+    let win_for_visible = win.clone();
+    let popup_title = format!("{title} — Sign In");
+    let _ = win.with_webview(move |wv| {
+        let inner = wv.inner();
+        if let Some(settings) = WebViewExt::settings(&inner) {
+            // Allow OAuth sign-in popups triggered by JS click handlers (e.g. Google Sign-In on Kimi).
+            settings.set_javascript_can_open_windows_automatically(true);
+        }
+        if let Some(ucm) = inner.user_content_manager() {
+            let _ = ucm.register_script_message_handler(NATIVE_HANDLER_NAME);
+            ucm.connect_script_message_received(Some(NATIVE_HANDLER_NAME), |_ucm, js_result| {
+                if let Some(js_val) = js_result.js_value() {
+                    let raw = js_val.to_string();
+                    deliver_native_reply(raw.as_str());
+                }
+            });
+        }
+
+        // Handle window.open() OAuth popups (including window.open("") / about:blank
+        // followed by popup.location.href = "https://accounts.google.com/...", which
+        // Tauri's default URL-parsed on_new_window drops). Popups share the exact same
+        // WebKit WebContext / persistent cookies / window.opener and are capped to 2.
+        let open_popups = Rc::new(Cell::new(0usize));
+        inner.connect_create(move |parent_wv, nav_action| {
+            if !win_for_visible.is_visible().unwrap_or(false) || open_popups.get() >= 2 {
+                return None;
+            }
+            let initial_uri = nav_action
+                .clone()
+                .request()
+                .and_then(|req| req.uri())
+                .map(|u| u.to_string())
+                .unwrap_or_default();
+            if !initial_uri.is_empty()
+                && !initial_uri.starts_with("https://")
+                && !initial_uri.starts_with("about:")
+            {
+                return None;
+            }
+
+            let popup_wv = WebView::with_related_view(parent_wv);
+            if let Some(settings) = WebViewExt::settings(&popup_wv) {
+                settings.set_javascript_can_open_windows_automatically(true);
+            }
+            popup_wv.connect_decide_policy(|_wv, decision, policy_type| {
+                if policy_type == PolicyDecisionType::NavigationAction {
+                    if let Some(nav_dec) = decision.downcast_ref::<NavigationPolicyDecision>() {
+                        if let Some(act) = nav_dec.navigation_action() {
+                            if let Some(uri) = act.request().and_then(|r| r.uri()) {
+                                let u = uri.as_str();
+                                if !u.starts_with("https://") && !u.starts_with("about:") {
+                                    decision.ignore();
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            });
+
+            let popup_win = gtk::Window::new(gtk::WindowType::Toplevel);
+            popup_win.set_title(&popup_title);
+            popup_win.set_default_size(560, 720);
+            popup_win.set_position(gtk::WindowPosition::Center);
+            popup_win.add(&popup_wv);
+
+            open_popups.set(open_popups.get() + 1);
+            let count_dec = Rc::clone(&open_popups);
+            popup_win.connect_destroy(move |_| {
+                count_dec.set(count_dec.get().saturating_sub(1));
+            });
+
+            let win_show = popup_win.clone();
+            popup_wv.connect_ready_to_show(move |_| {
+                win_show.show_all();
+                win_show.present();
+            });
+            let win_close = popup_win.clone();
+            popup_wv.connect_close(move |_| {
+                win_close.close();
+            });
+
+            Some(popup_wv.upcast::<gtk::Widget>())
+        });
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn configure_linux_provider_webview(_win: &WebviewWindow, _title: &str) {}
 
 /// Ensure the `provider-<slug>` window exists, creating it with persistent storage if needed.
 fn ensure_window(
@@ -211,6 +382,8 @@ fn ensure_window(
         })
         .build()
         .map_err(|e| format!("failed to open provider window {label}: {e}"))?;
+
+    configure_linux_provider_webview(&win, title);
 
     // Hide on close so the user's signed-in WebKit session remains active.
     let win_for_close = win.clone();
@@ -302,13 +475,13 @@ pub async fn serve(
                         .title
                         .unwrap_or_else(|| format!("Codify — {}", request.slug));
                     let created = ensure_window(app, &request.slug, &url, &title, false)?;
-                    // Give the initial HTTPS document a short moment to bootstrap.
                     tokio::time::sleep(Duration::from_millis(1_800)).await;
                     created
                 }
             };
 
             let wrapped = wrap_eval_script(&request.id, script_body)?;
+            let native_rx = begin_native(&request.id);
             let bridge_req = BridgeRequest {
                 id: request.id.clone(),
                 op: "provider_eval".to_string(),
@@ -318,8 +491,9 @@ pub async fn serve(
                 url: None,
                 text: None,
             };
-            let rx = webview_bridge::begin(&bridge_req)?;
+            let scheme_rx = webview_bridge::begin(&bridge_req)?;
             if let Err(err) = win.eval(&wrapped) {
+                abandon_native(&request.id);
                 webview_bridge::abandon(&request.id);
                 return Err(format!("failed to evaluate script in {label}: {err}"));
             }
@@ -328,19 +502,32 @@ pub async fn serve(
                 .timeout_ms
                 .unwrap_or(DEFAULT_EVAL_TIMEOUT_MS)
                 .clamp(MIN_EVAL_TIMEOUT_MS, MAX_EVAL_TIMEOUT_MS);
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
-                Ok(Ok(json_str)) => serde_json::from_str::<serde_json::Value>(&json_str)
+            let (merged_tx, mut merged_rx) = mpsc::channel::<String>(2);
+            let tx_native = merged_tx.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(val) = native_rx.await {
+                    let _ = tx_native.send(val).await;
+                }
+            });
+            tauri::async_runtime::spawn(async move {
+                if let Ok(val) = scheme_rx.await {
+                    let _ = merged_tx.send(val).await;
+                }
+            });
+            let outcome =
+                tokio::time::timeout(Duration::from_millis(timeout_ms), merged_rx.recv()).await;
+
+            abandon_native(&request.id);
+            webview_bridge::abandon(&request.id);
+
+            match outcome {
+                Ok(Some(json_str)) => serde_json::from_str::<serde_json::Value>(&json_str)
                     .map_err(|e| format!("invalid JSON reply from provider page: {e}")),
-                Ok(Err(_)) => {
-                    Err("provider page reply channel closed before answering".to_string())
-                }
-                Err(_) => {
-                    webview_bridge::abandon(&request.id);
-                    Err(format!(
-                        "provider webview timed out after {}s",
-                        timeout_ms / 1000
-                    ))
-                }
+                Ok(None) => Err("provider page reply channel closed before answering".to_string()),
+                Err(_) => Err(format!(
+                    "provider webview timed out after {}s",
+                    timeout_ms / 1000
+                )),
             }
         }
         other => Err(format!("unknown provider bridge op: {other}")),
@@ -480,13 +667,28 @@ mod tests {
     }
 
     #[test]
-    fn wrap_eval_script_rejects_bad_ids_and_escapes_cleanly() {
+    fn wrap_eval_script_rejects_bad_ids_and_uses_native_handler() {
         assert!(wrap_eval_script("bad/id", "return {ok:true};").is_err());
         assert!(wrap_eval_script("", "return {ok:true};").is_err());
         let wrapped = wrap_eval_script("abc123", "return { ok: true };").unwrap();
         assert!(wrapped.contains("\"abc123\""));
+        assert!(wrapped.contains("codifyProvider"));
         assert!(wrapped.contains("codify-bridge"));
         assert!(wrapped.contains("return { ok: true };"));
+    }
+
+    #[test]
+    fn native_reply_delivers_only_to_pending_id() {
+        let mut rx = begin_native("req42");
+        assert!(!deliver_native_reply("{\"id\":\"other\",\"payload\":{}}"));
+        assert!(deliver_native_reply(
+            "{\"id\":\"req42\",\"payload\":{\"ok\":true}}"
+        ));
+        assert!(!deliver_native_reply(
+            "{\"id\":\"req42\",\"payload\":{\"ok\":false}}"
+        ));
+        let received = rx.try_recv().expect("expected delivered payload");
+        assert_eq!(received, "{\"ok\":true}");
     }
 
     #[test]
