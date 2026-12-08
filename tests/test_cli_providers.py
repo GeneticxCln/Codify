@@ -25,6 +25,7 @@ from engine.claude_cli import (
 from engine.opencode_cli import (
     OPENCODE_BIN_ENV,
     OpenCodeCliProvider,
+    build_isolated_opencode_config,
     find_opencode_binary,
     list_models as list_opencode_models,
     parse_models_output as parse_opencode_models,
@@ -50,10 +51,39 @@ if argv and argv[0] == "models":
 
 if log_path:
     with open(log_path, "w", encoding="utf-8") as fh:
-        json.dump({{"argv": argv, "cwd": os.getcwd(), "cwd_entries": os.listdir(os.getcwd())}}, fh)
+        json.dump(
+            {{
+                "argv": argv,
+                "cwd": os.getcwd(),
+                "cwd_entries": os.listdir(os.getcwd()),
+                "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
+            }},
+            fh,
+        )
 
 if mode == "sleep":
     time.sleep(10)
+    sys.exit(0)
+
+if mode == "auth_error":
+    print(json.dumps({{
+        "type": "error",
+        "error": {{"type": "provider.auth", "message": "Invalid credentials"}},
+    }}), flush=True)
+    sys.exit(1)
+
+if mode == "long_retry":
+    print(json.dumps({{
+        "type": "retry",
+        "attempt": 2,
+        "retryAfterMs": 60000,
+        "error": {{"type": "provider.free-limit", "message": "Free usage limit reached", "status": 429}},
+    }}), flush=True)
+    time.sleep(10)
+    sys.exit(1)
+
+if mode == "empty_ok":
+    print(json.dumps({{"type": "step_finish", "part": {{"tokens": {{"input": 10, "output": 0}}}}}}), flush=True)
     sys.exit(0)
 
 if mode == "rate_limit":
@@ -194,7 +224,19 @@ class TestCliProviders(unittest.IsolatedAsyncioTestCase):
         logged = json.loads(self.log_file.read_text(encoding="utf-8"))
         self.assertIn("--standalone", logged["argv"])
         self.assertIn("--archived", logged["argv"])
+        self.assertIn("--agent", logged["argv"])
+        self.assertIn("codify_raw", logged["argv"])
         self.assertEqual(logged["cwd_entries"], [])
+        injected_cfg = json.loads(logged["config_content"])
+        self.assertEqual(injected_cfg["agent"]["codify_raw"]["permission"], {"*": "deny"})
+
+        # Isolated config helper disables global user MCP servers without touching disk
+        with_mcp = json.loads(build_isolated_opencode_config(["caveman-cloud", "extra-mcp"]))
+        self.assertEqual(
+            with_mcp["mcp"]["servers"],
+            {"caveman-cloud": {"disabled": True}, "extra-mcp": {"disabled": True}},
+        )
+        self.assertEqual(with_mcp["agent"]["codify_raw"]["permission"], {"*": "deny"})
 
         # Rate-limit retry aborts immediately (does not sleep 10s) with 429
         t0 = time.monotonic()
@@ -203,6 +245,26 @@ class TestCliProviders(unittest.IsolatedAsyncioTestCase):
                 await provider.complete("sys", "hi", "beatai/deepseek-v4.1-flash-free", 0.0, 64)
         self.assertEqual(ctx.exception.status, 429)
         self.assertLess(time.monotonic() - t0, 3.0)
+
+        # Free-limit / long backoff retry also aborts immediately instead of hanging
+        t1 = time.monotonic()
+        with patch.dict(os.environ, {OPENCODE_BIN_ENV: str(self.fake_oc), "FAKE_OC_MODE": "long_retry"}):
+            with self.assertRaises(ProviderError) as ctx:
+                await provider.complete("sys", "hi", "opencode/big-pickle", 0.0, 64)
+        self.assertEqual(ctx.exception.status, 429)
+        self.assertLess(time.monotonic() - t1, 3.0)
+
+        # provider.auth errors map to 401 even without a numeric status field
+        with patch.dict(os.environ, {OPENCODE_BIN_ENV: str(self.fake_oc), "FAKE_OC_MODE": "auth_error"}):
+            with self.assertRaises(ProviderError) as ctx:
+                await provider.complete("sys", "hi", "tencent-tokenhub/hy4-flash", 0.0, 64)
+        self.assertEqual(ctx.exception.status, 401)
+
+        # Silent empty rc=0 response fails loudly with provider_bad_response
+        with patch.dict(os.environ, {OPENCODE_BIN_ENV: str(self.fake_oc), "FAKE_OC_MODE": "empty_ok"}):
+            with self.assertRaises(ProviderError) as ctx:
+                await provider.complete("sys", "hi", "opencode/big-pickle", 0.0, 64)
+        self.assertEqual(ctx.exception.code, "provider_bad_response")
 
         # Tool calling validates offered specs and preserves progress text
         tools = [

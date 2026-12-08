@@ -101,6 +101,7 @@ def spawn_guarded_cli(
     on_stdout_line: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
     early_stop: threading.Event | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[int, list[str], str]:
     """Run one guarded CLI subprocess in `cwd`, streaming stdout lines within `timeout_s`.
 
@@ -110,10 +111,14 @@ def spawn_guarded_cli(
     if cancel_event is not None and cancel_event.is_set():
         return -15, [], "cancelled"
 
+    child_env = dict(os.environ)
+    if extra_env:
+        child_env.update(extra_env)
+
     proc = subprocess.Popen(  # noqa: S603
         guarded_argv(argv),
         cwd=cwd,
-        env=guarded_env(dict(os.environ)),
+        env=guarded_env(child_env),
         stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

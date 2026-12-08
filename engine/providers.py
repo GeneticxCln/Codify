@@ -1727,7 +1727,6 @@ ENV_KEY_MAP: dict[str, list[str]] = {
     "openrouter": ["OPENROUTER_API_KEY"],
     "groq": ["GROQ_API_KEY"],
     "nvidia": ["NVIDIA_API_KEY"],
-    "opencode": ["OPENCODE_API_KEY"],
     "kilo": ["KILO_API_KEY", "KILOCODE_API_KEY"],
     "axforge": ["AXFORGE_API_KEY"],
     "runcrate": ["RUNCRATE_API_KEY"],

@@ -25,6 +25,7 @@ from engine.cli_provider import (
     ANSI_RE,
     DEFAULT_TURN_TIMEOUT_S,
     MODELS_TIMEOUT_S,
+    NO_BUILTIN_TOOLS_PREFACE,
     extract_tool_reply,
     find_cli_binary,
     format_completion_prompt,
@@ -49,6 +50,67 @@ _EXTRA_CANDIDATES: tuple[Path, ...] = (
 _PROVIDER_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 #: Stay safely below Linux MAX_ARG_STRLEN (128 KiB per argv entry).
 _MAX_PROMPT_BYTES = 110_000
+#: Ephemeral toolless agent injected via `OPENCODE_CONFIG_CONTENT` (zero disk writes).
+_CODIFY_AGENT_NAME = "codify_raw"
+#: Abort early when OpenCode schedules a long internal retry backoff instead of hanging.
+_LONG_RETRY_MS = 15_000
+
+
+def _load_opencode_mcp_names() -> list[str]:
+    """Read configured MCP server names from `~/.config/opencode/{opencode,config}.json` (read-only).
+
+    Only server names are read so Codify can disable them via `OPENCODE_CONFIG_CONTENT`
+    for headless turns (preventing 30k+ token MCP schema bloat and background server spawns).
+    """
+    names: set[str] = set()
+    for cfg_path in (
+        Path.home() / ".config" / "opencode" / "opencode.json",
+        Path.home() / ".config" / "opencode" / "config.json",
+    ):
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        mcp = data.get("mcp")
+        if not isinstance(mcp, dict):
+            continue
+        servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else mcp
+        if not isinstance(servers, dict):
+            continue
+        for key, val in servers.items():
+            if isinstance(key, str) and key.strip() and isinstance(val, dict):
+                names.add(key.strip())
+    return sorted(names)
+
+
+def build_isolated_opencode_config(
+    mcp_names: list[str] | None = None,
+    *,
+    include_agent: bool = True,
+) -> str:
+    """Build inline JSON for `OPENCODE_CONFIG_CONTENT` that isolates headless Codify turns.
+
+    - Disables user global MCP servers so `opencode` neither spawns them nor bloats prompts.
+    - Defines a toolless `codify_raw` primary agent (`permission: {"*": "deny"}`) so OpenCode
+      never runs its own built-in tools or blocks on interactive `.env` permission prompts.
+    """
+    cfg: dict[str, Any] = {}
+    cleaned_mcps = [n.strip() for n in (mcp_names or []) if isinstance(n, str) and n.strip()]
+    if cleaned_mcps:
+        cfg["mcp"] = {"servers": {name: {"disabled": True} for name in cleaned_mcps}}
+    if include_agent:
+        cfg["agent"] = {
+            _CODIFY_AGENT_NAME: {
+                "mode": "primary",
+                "prompt": NO_BUILTIN_TOOLS_PREFACE,
+                "permission": {"*": "deny"},
+            }
+        }
+    return json.dumps(cfg, separators=(",", ":"))
 
 
 def find_opencode_binary() -> str | None:
@@ -161,12 +223,19 @@ def list_models(timeout_s: float = MODELS_TIMEOUT_S) -> list[dict[str, Any]]:
             "provider_unreachable",
             "opencode CLI not found on PATH — install OpenCode CLI and run `opencode auth login`",
         )
+    mcp_names = [] if find_cli_override_active() else _load_opencode_mcp_names()
+    extra_env = (
+        {"OPENCODE_CONFIG_CONTENT": build_isolated_opencode_config(mcp_names, include_agent=False)}
+        if mcp_names
+        else None
+    )
     with tempfile.TemporaryDirectory(prefix="codify-opencode-models-") as scratch:
         rc, lines, stderr = spawn_guarded_cli(
             [binary, "models"],
             cwd=scratch,
             provider_label="opencode_cli",
             timeout_s=timeout_s,
+            extra_env=extra_env,
         )
     raw = "\n".join(lines)
     if rc != 0:
@@ -230,6 +299,10 @@ class OpenCodeCliProvider(BaseProvider):
             raise ProviderError("provider_bad_response", "opencode_cli requires a model id")
 
         safe_prompt = _clip_argv_prompt(prompt)
+        mcp_names = [] if find_cli_override_active() else _load_opencode_mcp_names()
+        extra_env = {
+            "OPENCODE_CONFIG_CONTENT": build_isolated_opencode_config(mcp_names, include_agent=True),
+        }
         argv = [
             binary,
             "run",
@@ -237,6 +310,8 @@ class OpenCodeCliProvider(BaseProvider):
             "--format",
             "json",
             "--archived",
+            "--agent",
+            _CODIFY_AGENT_NAME,
             "--model",
             clean_model,
             "--",
@@ -296,9 +371,25 @@ class OpenCodeCliProvider(BaseProvider):
                 raw_retry_err = ev.get("error")
                 retry_err: dict[str, Any] = raw_retry_err if isinstance(raw_retry_err, dict) else {}
                 kind = str(retry_err.get("type") or "")
-                msg = str(retry_err.get("message") or "opencode rate limit").strip()
-                if "rate-limit" in kind or "rate limit" in msg.lower():
-                    error_info = {"message": msg, "status": 429, "kind": kind}
+                msg = str(retry_err.get("message") or ev.get("message") or "opencode retry").strip()
+                status_raw = retry_err.get("status")
+                status_code = int(status_raw) if isinstance(status_raw, int) else None
+                retry_after_raw = ev.get("retryAfterMs")
+                retry_after_ms = int(retry_after_raw) if isinstance(retry_after_raw, (int, float)) else 0
+                lowered_kind = kind.lower()
+                lowered_msg = msg.lower()
+                is_limit = (
+                    status_code == 429
+                    or "limit" in lowered_kind
+                    or "rate limit" in lowered_msg
+                    or "free usage limit" in lowered_msg
+                )
+                if is_limit or status_code in (401, 403, 404) or retry_after_ms >= _LONG_RETRY_MS:
+                    error_info = {
+                        "message": msg,
+                        "status": status_code or (429 if is_limit else None),
+                        "kind": kind,
+                    }
                     early_stop.set()
 
         with tempfile.TemporaryDirectory(prefix="codify-opencode-turn-") as scratch:
@@ -311,6 +402,7 @@ class OpenCodeCliProvider(BaseProvider):
                 on_stdout_line=_on_line,
                 cancel_event=cancel_event,
                 early_stop=early_stop,
+                extra_env=extra_env,
             )
 
         if cancel_event is not None and cancel_event.is_set():
@@ -319,8 +411,13 @@ class OpenCodeCliProvider(BaseProvider):
         if error_info is not None:
             msg = redact_secrets(str(error_info["message"]))
             status_code = error_info.get("status")
+            kind = str(error_info.get("kind") or "").lower()
             lowered = msg.lower()
-            if status_code == 401 or any(tok in lowered for tok in ("login", "unauthenticated", "api key")):
+            if (
+                status_code == 401
+                or (status_code is None and "auth" in kind)
+                or any(tok in lowered for tok in ("login", "unauthenticated", "api key"))
+            ):
                 raise ProviderError("provider_http", f"opencode_cli auth error: {msg[:260]}", status=401)
             raise ProviderError("provider_http", f"opencode_cli error: {msg[:280]}", status=status_code)
 
@@ -328,6 +425,9 @@ class OpenCodeCliProvider(BaseProvider):
         if rc != 0 and not response_text:
             detail = redact_secrets(stderr or "\n".join(lines[-5:]) or f"exit code {rc}")
             raise ProviderError("provider_http", f"opencode_cli failed (rc={rc}): {detail[:260]}")
+        if not response_text:
+            detail = redact_secrets(stderr or "\n".join(lines[-5:]) or "no text event emitted")
+            raise ProviderError("provider_bad_response", f"opencode_cli returned an empty reply: {detail[:240]}")
 
         usage_obj: dict[str, Any] = {
             **usage_totals,

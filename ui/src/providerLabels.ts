@@ -21,7 +21,6 @@ const BRANDS: Readonly<Record<string, string>> = {
   openrouter: "OpenRouter",
   deepseek: "DeepSeek",
   nvidia: "NVIDIA",
-  opencode: "OpenCode",
   kilo: "Kilo Gateway",
   axforge: "AxForge",
   runcrate: "Runcrate",
