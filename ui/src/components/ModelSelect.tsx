@@ -3,7 +3,9 @@ import { Check, ChevronDown, RefreshCw } from "lucide-react";
 import type { ModelOption, ProviderModelStatus } from "../types.ts";
 import { EMPTY_SIGNALS, ModelSignals, modelBadges, orderProviderModels } from "../modelSignals";
 import { MENU_EDGE, MenuPlacement, menuPlacement } from "../modelMenu";
+import { modelSourceTag } from "../providerLabels";
 import { ModelBadges } from "./ModelBadges";
+import { ModelTagPill } from "./ModelSourceTag";
 
 /**
  * Re-exported so the role field and the provider picker open the *same* menu.
@@ -179,11 +181,14 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
         </div>
       ) : (
         <>
-          <div className="flex items-center justify-between px-2 py-1">
-            <span className="text-2xs font-semibold uppercase tracking-wider text-codify-muted">
-              {matches.length === options.length
-                ? `${options.length} discovered`
-                : `${matches.length} of ${options.length}`}
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 min-w-0">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="text-2xs font-semibold uppercase tracking-wider text-codify-muted truncate">
+                {matches.length === options.length
+                  ? `${options.length} discovered`
+                  : `${matches.length} of ${options.length}`}
+              </span>
+              <ModelTagPill tag={modelSourceTag({ provider, protocol: options[0]?.protocol })} />
             </span>
             {onRefresh && (
               <button
@@ -191,7 +196,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                 onClick={onRefresh}
                 disabled={refreshing}
                 title="Ask this provider what it serves right now"
-                className="flex items-center gap-1 text-2xs text-codify-muted hover:text-codify-secondary disabled:opacity-50 cursor-pointer"
+                className="flex items-center gap-1 text-2xs text-codify-muted hover:text-codify-secondary disabled:opacity-50 cursor-pointer shrink-0"
               >
                 <RefreshCw className={refreshing ? "w-2.5 h-2.5 animate-spin" : "w-2.5 h-2.5"} />
                 Refresh
@@ -200,6 +205,14 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
           </div>
           {matches.map((m) => {
             const badges = modelBadges(m, signals);
+            const hasMeta = Boolean(
+              badges.isDefault ||
+                badges.roles ||
+                badges.lastRun ||
+                badges.notChat ||
+                badges.context ||
+                m.description,
+            );
             return (
               <button
                 key={`${m.provider}:${m.id}`}
@@ -212,20 +225,26 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                 }
                 onClick={() => choose(m.id)}
                 className={
-                  "w-full text-left px-2 py-1 rounded-lg flex items-center gap-2 text-xs transition-colors cursor-pointer " +
+                  "w-full min-w-0 overflow-hidden text-left px-2 py-1 rounded-lg text-xs transition-colors cursor-pointer " +
                   (m.id === value
                     ? "bg-codify-accent/20 text-codify-accent-ink font-medium"
                     : "text-codify-secondary hover:bg-codify-raised")
                 }
               >
-                <span className="font-mono truncate flex-1 min-w-0">{m.id}</span>
-                <ModelBadges badges={badges} />
-                {!badges.notChat && !badges.roles && m.description && (
-                  <span className="text-2xs text-codify-muted truncate max-w-[6.875rem] shrink-0">
-                    {m.description}
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-mono truncate flex-1 min-w-0">{m.id}</span>
+                  {m.id === value && <Check className="w-3 h-3 text-codify-accent shrink-0" />}
+                </span>
+                {hasMeta && (
+                  <span className="mt-0.5 flex items-center flex-wrap gap-1 min-w-0">
+                    <ModelBadges badges={badges} />
+                    {!badges.notChat && !badges.roles && m.description && (
+                      <span className="text-2xs text-codify-muted truncate min-w-0 max-w-full">
+                        {m.description}
+                      </span>
+                    )}
                   </span>
                 )}
-                {m.id === value && <Check className="w-3 h-3 text-codify-accent shrink-0" />}
               </button>
             );
           })}

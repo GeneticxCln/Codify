@@ -25,6 +25,7 @@ import { COMPOSER_ANCHOR_ID } from "../composerAnchor";
 import {
   isConversationalTurn,
   turnAlerts,
+  turnLiveActivity,
   turnLiveText,
   turnQuestion,
   turnReply,
@@ -58,7 +59,10 @@ import {
   Trash2,
   Radio,
   Archive,
+  Copy,
 } from "lucide-react";
+import { useClipboardRecorder } from "../clipboardContext";
+import { copySchemeText } from "../scheme";
 import { readRejection } from "../rejection.ts";
 import { answersToRead, type AutoReadMemory } from "../speech.ts";
 import { SpeakButton } from "./SpeakButton";
@@ -373,6 +377,42 @@ const CompactionMarker: React.FC<{ event: Event }> = ({ event }) => {
   );
 };
 
+/** Copy one finished assistant reply to the clipboard (with WebKitGTK fallback + clipboard history). */
+const CopyReplyButton: React.FC<{ text: string }> = ({ text }) => {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const record = useClipboardRecorder();
+
+  const onCopy = async (): Promise<void> => {
+    const clipboard =
+      typeof navigator !== "undefined" && navigator.clipboard
+        ? navigator.clipboard.writeText.bind(navigator.clipboard)
+        : undefined;
+    const outcome = await copySchemeText(text, {
+      writeText: clipboard,
+      document: typeof document !== "undefined" ? document : undefined,
+    });
+    if (outcome !== "failed") record(text, "selection");
+    setState(outcome === "failed" ? "failed" : "copied");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1800);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onCopy()}
+      aria-label="Copy reply"
+      title={state === "copied" ? "Copied to clipboard" : "Copy this answer"}
+      className="flex shrink-0 whitespace-nowrap items-center gap-1.5 text-2xs text-codify-muted hover:text-codify-info transition-colors"
+    >
+      {state === "copied" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
+    </button>
+  );
+};
+
 const TurnExchange: React.FC<{
   msg: ChatMessage;
   /** This message's recording panel is open. */
@@ -397,6 +437,7 @@ const TurnExchange: React.FC<{
   const live = reply === null ? turnLiveText(msg.events) : null;
   const alerts = turnAlerts(msg.events);
   const active = isGoalActive(msg.goal?.status);
+  const liveActivity = active && reply === null ? turnLiveActivity(msg.events) : null;
   const compactions = (msg.events ?? []).filter((ev) => ev.type === "session_compacted");
 
   return (
@@ -411,9 +452,36 @@ const TurnExchange: React.FC<{
         {reply ?? live ? (
           <Markdown text={(reply ?? live) as string} onOpenLink={onOpenLink} />
         ) : active ? (
-          <span className="text-codify-muted italic animate-pulse">Thinking…</span>
+          <span className="inline-flex items-center gap-2 text-codify-muted italic animate-pulse">
+            <span className="w-1.5 h-1.5 rounded-full bg-codify-info" aria-hidden="true" />
+            {liveActivity ? `${liveActivity.latest}…` : "Thinking…"}
+          </span>
         ) : (
           <span className="text-codify-muted">(no answer)</span>
+        )}
+        {active && reply === null && (live !== null || liveActivity !== null) && (
+          <div
+            data-live-activity="true"
+            className="mt-2 pt-2 border-t border-codify-border/60 flex flex-col gap-1 text-2xs text-codify-muted"
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-codify-info animate-pulse shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {liveActivity
+                  ? `${liveActivity.latest} · ${liveActivity.steps} ${liveActivity.steps === 1 ? "step" : "steps"}`
+                  : "Working…"}
+              </span>
+            </div>
+            {liveActivity && liveActivity.recent.length > 1 && (
+              <div className="pl-3.5 space-y-0.5 font-mono text-[11px] opacity-75">
+                {liveActivity.recent.slice(0, -1).map((step, idx) => (
+                  <div key={`${idx}-${step}`} className="truncate">
+                    ✓ {step}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
       {/* The conductor asked something and nothing has followed: its options, as buttons. Pressing one is
@@ -454,7 +522,12 @@ const TurnExchange: React.FC<{
       )}
       {/* Only the finished answer: the streamed snapshot is still changing, and a voice reading a
           draft that is then replaced is a voice that said the wrong thing. */}
-      {reply !== null && <SpeakButton id={msg.id} text={reply} autoPlay={autoRead} />}
+      {reply !== null && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <SpeakButton id={msg.id} text={reply} autoPlay={autoRead} />
+          <CopyReplyButton text={reply} />
+        </div>
+      )}
       {/* A turn can be recorded like any other goal, so the recording stays
           reachable from the turn's own card. Nothing to arm: a turn spends its
           life between PLANNING and COMPLETED, and the composer is where its

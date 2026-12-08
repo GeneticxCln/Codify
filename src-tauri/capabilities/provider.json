@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "provider",
+  "description": "Signed-in AI provider webview windows (label provider-*) hold an empty capability set: no invoke, no event listeners, no filesystem, no shell. They communicate only through the text-only codify-bridge:// custom scheme, mirroring capabilities/browser.json.",
+  "webviews": ["provider-*"],
+  "permissions": []
+}

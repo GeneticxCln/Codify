@@ -1,3 +1,4 @@
+import { isKeylessProtocol } from "./providerLabels.ts";
 import type { AgentConfig, ModelOption, ProviderKeyStatus, ProviderModelStatus } from "./types.ts";
 
 /** What the engine told us about a failure, plus the live state of the role. */
@@ -119,7 +120,11 @@ export function diagnoseFailure(facts: FailureFacts): Verdict[] {
     });
   }
 
-  const needsKey = keys ? keys.needs_key : config ? config.protocol !== "ollama" : false;
+  const needsKey = keys
+    ? keys.needs_key
+    : config
+      ? !isKeylessProtocol(config.protocol)
+      : false;
   if (config && needsKey && keys && !keys.has_key) {
     verdicts.push({
       level: "blocker",

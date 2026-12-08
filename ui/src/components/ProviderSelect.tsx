@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { providerLabel } from "../providerLabels";
+import { modelSourceTag, providerLabel } from "../providerLabels";
 import { FIELD_CLASS, SEARCHABLE_FROM, SelectMenu } from "./SelectMenu";
 
 interface ProviderSelectProps {
@@ -43,13 +43,17 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
           label="Provider"
           value={isCustom ? "custom" : value}
           options={[
-            ...builtins.map((b) => ({ value: b, label: providerLabel(b) })),
-            { value: "custom", label: "Custom Provider..." },
+            ...builtins.map((b) => ({
+              value: b,
+              label: providerLabel(b),
+              searchText: `${b} ${modelSourceTag({ provider: b })}`,
+            })),
+            { value: "custom", label: "Custom Provider...", searchText: "custom api" },
           ]}
           // The custom row is an option too, so it counts towards the length at
           // which the list stops being quicker to scan than to filter.
           searchable={builtins.length + 1 >= SEARCHABLE_FROM}
-          searchPlaceholder="Search providers…"
+          searchPlaceholder="Search providers by name or tag (local, cli, web, api)…"
           onChange={(next) => {
             if (next === "custom") {
               setIsCustom(true);

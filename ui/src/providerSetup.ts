@@ -24,7 +24,7 @@
  */
 
 import type { AgentRole, ModelOption } from "./types";
-import { providerLabel } from "./providerLabels.ts";
+import { modelSourceTag, providerLabel } from "./providerLabels.ts";
 
 /** A row's worth of role config: who, and which provider they are on. */
 export interface RoleProvider {
@@ -93,10 +93,15 @@ export function changedRoles(steps: readonly ApplyStep[]): ApplyStep[] {
  */
 function matchesTerm(model: ModelOption, term: string): boolean {
   const needle = term.toLowerCase();
+  const tag = modelSourceTag(model);
   return (
     model.id.toLowerCase().includes(needle) ||
     (model.name ?? "").toLowerCase().includes(needle) ||
-    (model.description ?? "").toLowerCase().includes(needle)
+    (model.description ?? "").toLowerCase().includes(needle) ||
+    model.provider.toLowerCase().includes(needle) ||
+    providerLabel(model.provider).toLowerCase().includes(needle) ||
+    tag === needle ||
+    tag.includes(needle)
   );
 }
 

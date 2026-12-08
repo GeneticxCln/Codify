@@ -23,13 +23,19 @@
  * Geometry comes from `../modelMenu`, the same arithmetic the model menus use,
  * so every popup in a scrolling settings panel clamps and flips the same way.
  */
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { MENU_EDGE, MenuPlacement, menuPlacement } from "../modelMenu";
+import { type ModelSourceTag } from "../providerLabels";
+import { ModelTagFilterBar, ModelTagPill, type TagFilterValue } from "./ModelSourceTag";
 
 export interface SelectOption {
   value: string;
   label: string;
+  /** Optional source category tag (`local` | `cli` | `web` | `api`) shown as a compact pill and filter chip. */
+  tag?: ModelSourceTag;
+  /** Extra searchable text (e.g. raw provider slug or description) matched alongside `label` and `tag`. */
+  searchText?: string;
 }
 
 export interface SelectMenuProps {
@@ -77,7 +83,7 @@ export const SEARCHABLE_FROM = 8;
 
 /** A settings field, the shape the provider and protocol pickers keep. */
 export const FIELD_CLASS =
-  "flex items-center justify-between gap-2 bg-codify-bg border border-codify-border rounded-sm " +
+  "flex items-center justify-between gap-2 w-full min-w-0 overflow-hidden bg-codify-bg border border-codify-border rounded-sm " +
   "px-3 py-2 text-sm text-codify-secondary focus:outline-hidden focus:border-codify-accent " +
   "disabled:opacity-40 disabled:cursor-not-allowed";
 
@@ -98,6 +104,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeTag, setActiveTag] = useState<TagFilterValue>("all");
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLButtonElement>(null);
@@ -116,6 +123,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
     setOpen(false);
     setPlacement(null);
     setQuery("");
+    setActiveTag("all");
     if (refocus) fieldRef.current?.focus();
   };
 
@@ -199,12 +207,27 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
 
   const rows = () => Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
 
+  const tagCounts = useMemo(() => {
+    const counts: Partial<Record<ModelSourceTag, number>> = {};
+    let taggedTotal = 0;
+    for (const option of options) {
+      if (option.tag) {
+        counts[option.tag] = (counts[option.tag] ?? 0) + 1;
+        taggedTotal += 1;
+      }
+    }
+    return { counts, taggedTotal };
+  }, [options]);
+
   // The query narrows the list; the chosen value survives a filter that hides it,
   // so re-opening with a search still says what is stored.
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? options.filter((option) => option.label.toLowerCase().includes(needle))
-    : options;
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = options.filter((option) => {
+    if (activeTag !== "all" && option.tag !== activeTag) return false;
+    if (terms.length === 0) return true;
+    const hay = `${option.label} ${option.searchText ?? ""} ${option.tag ?? ""}`.toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  });
 
   const move = (step: number) => {
     const all = rows();
@@ -319,7 +342,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
         tabIndex={-1}
         onClick={() => choose(option.value)}
         className={
-          "w-full text-left px-2 py-1 rounded-lg flex items-center gap-2 text-xs transition-colors cursor-pointer " +
+          "w-full min-w-0 overflow-hidden text-left px-2 py-1 rounded-lg flex items-center gap-1.5 text-xs transition-colors cursor-pointer " +
           "focus:outline-hidden " +
           (selected
             ? "bg-codify-accent/20 text-codify-accent-ink font-medium"
@@ -327,6 +350,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
         }
       >
         <span className={"truncate flex-1 min-w-0 " + (mono ? "font-mono" : "")}>{option.label}</span>
+        {option.tag && <ModelTagPill tag={option.tag} />}
         {selected && <Check className="w-3 h-3 text-codify-accent shrink-0" />}
       </button>
     );
@@ -363,7 +387,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
     }
 
     return (
-      <div style={style} className={POPUP + "flex flex-col"}>
+      <div style={style} className={POPUP + "flex flex-col overflow-hidden"}>
         <input
           ref={searchRef}
           type="text"
@@ -379,9 +403,21 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
             "text-xs text-codify-primary placeholder-codify-muted focus:outline-hidden focus:border-codify-accent"
           }
         />
+        {tagCounts.taggedTotal > 0 && (
+          <div className="shrink-0 mb-1.5">
+            <ModelTagFilterBar
+              counts={tagCounts.counts}
+              total={tagCounts.taggedTotal}
+              active={activeTag}
+              onChange={setActiveTag}
+            />
+          </div>
+        )}
         {visible.length === 0 && (
           <p className="px-2 py-1.5 text-xs text-codify-muted">
-            Nothing matches “{query.trim()}”.
+            Nothing matches
+            {query.trim() ? ` “${query.trim()}”` : ""}
+            {activeTag !== "all" ? ` in ${activeTag.toUpperCase()}` : ""}.
           </p>
         )}
         <div
@@ -399,7 +435,7 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
   })();
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative min-w-0">
       <button
         ref={fieldRef}
         id={id}
@@ -415,7 +451,10 @@ export const SelectMenu: React.FC<SelectMenuProps> = ({
         onKeyDown={onFieldKeyDown}
         className={className ?? FIELD_CLASS}
       >
-        <span className={"truncate text-left" + (mono ? " font-mono" : "")}>{shown}</span>
+        <span className="flex items-center gap-1.5 min-w-0 flex-1">
+          <span className={"truncate text-left min-w-0" + (mono ? " font-mono" : "")}>{shown}</span>
+          {chosen?.tag && <ModelTagPill tag={chosen.tag} />}
+        </span>
         <ChevronDown
           className={
             "w-3.5 h-3.5 shrink-0 text-codify-muted transition-transform " + (open ? "rotate-180" : "")

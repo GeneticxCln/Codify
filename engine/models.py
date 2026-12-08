@@ -23,7 +23,18 @@ AgentRole = Literal[
     "critic",
     "scribe",
 ]
-ProviderProtocol = Literal["anthropic", "openai_compat", "ollama", "google"]
+ProviderProtocol = Literal[
+    "anthropic",
+    "openai_compat",
+    "ollama",
+    "google",
+    "antigravity",
+    "opencode_cli",
+    "claude_cli",
+    "web_session",
+]
+CLI_PROTOCOLS: frozenset[str] = frozenset({"antigravity", "opencode_cli", "claude_cli"})
+KEYLESS_PROTOCOLS: frozenset[str] = frozenset({"ollama", "web_session", *CLI_PROTOCOLS})
 # How much deliberate reasoning a role asks its provider for. None is the provider's own default, which
 # is the only honest setting for a fresh install: a model that has no thinking control is not sent one.
 ThinkingEffort = Literal["low", "medium", "high"]
@@ -213,17 +224,6 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "needs_key": True,
         "local_only": False,
     },
-    # OpenCode's hosted gateway ("OpenCode Console", formerly Zen): one key, many vendors' models. Its
-    # `/models` lists every model it sells, but only some are served on chat/completions (Claude is on
-    # `/anthropic/v1/messages`, GPT on `/responses`); each row says which endpoints serve it, and
-    # discovery reads that (`docs/06` §2), so a model this protocol cannot reach is marked rather than
-    # offered. Its free models answer only inside OpenCode's own client, not to an API key.
-    "opencode": {
-        "protocol": "openai_compat",
-        "base_url": "https://opencode.ai/inference/openai/v1",
-        "needs_key": True,
-        "local_only": False,
-    },
     # Kilo Code's hosted AI Gateway: one key, hundreds of models across providers.
     # Speaks standard OpenAI-compatible `/models` (with `context_length` and
     # `supported_parameters`) and `/chat/completions`.
@@ -247,6 +247,137 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         "protocol": "openai_compat",
         "base_url": "https://api.runcrate.ai/v1",
         "needs_key": True,
+        "local_only": False,
+    },
+    # Google Antigravity CLI (`agy`): uses the user's local `agy` login (no Codify
+    # API key), discovers live models via `agy models`, and runs headless turns in
+    # an isolated temp cwd under `spawn_guard` (`engine/antigravity.py`). Cloud-backed,
+    # so `local_only` stays False and Offline mode refuses it.
+    "antigravity": {
+        "protocol": "antigravity",
+        "base_url": "https://antigravity.google",
+        "needs_key": False,
+        "local_only": False,
+    },
+    # OpenCode local CLI (`opencode`): discovers live models via `opencode models`
+    # (including free/local models configured in the user's OpenCode CLI) and runs
+    # isolated headless turns via `opencode run --standalone --format json`.
+    "opencode_cli": {
+        "protocol": "opencode_cli",
+        "base_url": "https://opencode.ai",
+        "needs_key": False,
+        "local_only": False,
+    },
+    # Claude Code local CLI (`claude`): uses the user's local `claude auth login`
+    # session and runs isolated headless turns via `claude --print --output-format stream-json`.
+    "claude_cli": {
+        "protocol": "claude_cli",
+        "base_url": "https://claude.ai",
+        "needs_key": False,
+        "local_only": False,
+    },
+    # Qwen (Alibaba Cloud DashScope International OpenAI-compatible API).
+    "qwen": {
+        "protocol": "openai_compat",
+        "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Kimi (Moonshot AI OpenAI-compatible API).
+    "kimi": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.moonshot.ai/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Z.AI / GLM (Zhipu International OpenAI-compatible API).
+    "zai": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.z.ai/api/paas/v4",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # MiniMax International OpenAI-compatible API.
+    "minimax": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.minimax.io/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Tencent Hunyuan OpenAI-compatible API.
+    "tencent": {
+        "protocol": "openai_compat",
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "needs_key": True,
+        "local_only": False,
+    },
+    # Signed-in Tauri WebView session providers (protocol: "web_session"):
+    # manual sign-in inside dedicated zero-capability WebKitGTK windows, no API key,
+    # cloud-backed (refused in Offline mode).
+    "chatgpt_web": {
+        "protocol": "web_session",
+        "base_url": "https://chatgpt.com/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "claude_web": {
+        "protocol": "web_session",
+        "base_url": "https://claude.ai/new",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "deepseek_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.deepseek.com/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "qwen_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.qwen.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "kimi_web": {
+        "protocol": "web_session",
+        "base_url": "https://www.kimi.ai/en",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "zai_web": {
+        "protocol": "web_session",
+        "base_url": "https://chat.z.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "minimax_web": {
+        "protocol": "web_session",
+        "base_url": "https://agent.minimax.io/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "tencent_web": {
+        "protocol": "web_session",
+        "base_url": "https://aistudio.tencent.ai/",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "freebuff_web": {
+        "protocol": "web_session",
+        "base_url": "https://freebuff.com/app",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "google_ai_web": {
+        "protocol": "web_session",
+        "base_url": "https://www.google.com/search?udm=50",
+        "needs_key": False,
+        "local_only": False,
+    },
+    "arena_web": {
+        "protocol": "web_session",
+        "base_url": "https://arena.ai/?mode=direct",
+        "needs_key": False,
         "local_only": False,
     },
 }

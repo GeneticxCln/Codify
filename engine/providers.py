@@ -22,7 +22,7 @@ from urllib.parse import ParseResult, urlparse
 import httpx
 
 from engine import home
-from engine.models import AgentConfig, BUILTIN_PROVIDERS, TOOL_CALL_THINKING_OFF, scrub_surrogates
+from engine.models import AgentConfig, BUILTIN_PROVIDERS, KEYLESS_PROTOCOLS, TOOL_CALL_THINKING_OFF, scrub_surrogates
 from engine.toolcall import (
     ToolCall,
     ToolReply,
@@ -436,6 +436,24 @@ def normalize_usage(provider: str, data: dict[str, Any]) -> dict[str, Any] | Non
         return _mk_usage(u.get("promptTokenCount"), u.get("candidatesTokenCount"))
     if provider == "ollama":
         return _mk_usage(data.get("prompt_eval_count"), data.get("eval_count"))
+    if provider in ("antigravity", "opencode_cli"):
+        raw_u = data.get("usage")
+        u = raw_u if isinstance(raw_u, dict) else {}
+        return _mk_usage(
+            u.get("input_tokens"),
+            u.get("output_tokens"),
+            u.get("cache_read_tokens"),
+            u.get("cache_write_tokens"),
+        )
+    if provider == "claude_cli":
+        raw_u = data.get("usage")
+        u = raw_u if isinstance(raw_u, dict) else {}
+        return _mk_usage(
+            u.get("input_tokens"),
+            u.get("output_tokens"),
+            u.get("cache_read_input_tokens"),
+            u.get("cache_creation_input_tokens"),
+        )
     return None
 
 
@@ -1709,10 +1727,14 @@ ENV_KEY_MAP: dict[str, list[str]] = {
     "openrouter": ["OPENROUTER_API_KEY"],
     "groq": ["GROQ_API_KEY"],
     "nvidia": ["NVIDIA_API_KEY"],
-    "opencode": ["OPENCODE_API_KEY"],
     "kilo": ["KILO_API_KEY", "KILOCODE_API_KEY"],
     "axforge": ["AXFORGE_API_KEY"],
     "runcrate": ["RUNCRATE_API_KEY"],
+    "qwen": ["DASHSCOPE_API_KEY", "QWEN_API_KEY"],
+    "kimi": ["MOONSHOT_API_KEY", "KIMI_API_KEY"],
+    "zai": ["ZAI_API_KEY", "ZHIPU_API_KEY"],
+    "minimax": ["MINIMAX_API_KEY"],
+    "tencent": ["HUNYUAN_API_KEY", "TENCENT_API_KEY"],
 }
 
 
@@ -2044,7 +2066,10 @@ class Keychain:
         return self.forget(f"providers/{provider}")
 
     def has_provider_key(self, provider: str) -> bool:
-        if provider == "ollama":
+        builtin = BUILTIN_PROVIDERS.get(provider)
+        if builtin is not None and not builtin.get("needs_key", True):
+            return True
+        if provider in KEYLESS_PROTOCOLS:
             return True
         return bool(self.get_provider_key(provider))
 
@@ -2096,4 +2121,20 @@ class ProviderFactory:
             return OllamaProvider(base)
         if config.protocol == "google":
             return GoogleProvider(key, base)
+        if config.protocol == "antigravity":
+            from engine.antigravity import AntigravityProvider
+
+            return AntigravityProvider()
+        if config.protocol == "opencode_cli":
+            from engine.opencode_cli import OpenCodeCliProvider
+
+            return OpenCodeCliProvider()
+        if config.protocol == "claude_cli":
+            from engine.claude_cli import ClaudeCliProvider
+
+            return ClaudeCliProvider()
+        if config.protocol == "web_session":
+            from engine.web_session import WebSessionProvider
+
+            return WebSessionProvider(config.provider)
         raise ProviderError("unknown_protocol", f"Unknown protocol {config.protocol}")

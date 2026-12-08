@@ -1,4 +1,5 @@
 import type { AgentConfig, AgentRole, ModelOption, RecentRunModel } from "./types.ts";
+import { modelSourceTag, providerLabel, type ModelSourceTag } from "./providerLabels.ts";
 
 /**
  * What the app already knows about each discovered model.
@@ -109,16 +110,28 @@ interface OrderOptions {
   selected?: Pick<ModelOption, "provider" | "id">;
   /** Already-typed filter. Filtering happens here so no signal can bypass it. */
   filter?: string;
+  /** Optional source category filter (`local` | `cli` | `web` | `api` | `all`). */
+  tag?: ModelSourceTag | "all";
   signals?: ModelSignals;
 }
 
-function matches(m: ModelOption, query: string): boolean {
-  if (!query) return true;
+function matchesTerm(m: ModelOption, term: string): boolean {
+  const tag = modelSourceTag(m);
   return (
-    m.name.toLowerCase().includes(query) ||
-    m.id.toLowerCase().includes(query) ||
-    m.provider.toLowerCase().includes(query)
+    m.name.toLowerCase().includes(term) ||
+    m.id.toLowerCase().includes(term) ||
+    m.provider.toLowerCase().includes(term) ||
+    providerLabel(m.provider).toLowerCase().includes(term) ||
+    (m.description ?? "").toLowerCase().includes(term) ||
+    tag === term ||
+    tag.includes(term)
   );
+}
+
+function matches(m: ModelOption, query: string): boolean {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+  return terms.every((term) => matchesTerm(m, term));
 }
 
 function isCurrent(m: ModelOption, selected?: OrderOptions["selected"]): boolean {
@@ -162,9 +175,11 @@ function orderWithinGroup(models: ModelOption[], selected?: OrderOptions["select
  * are conveniences over the same list, not filters on it.
  */
 export function orderModelMenu(models: ModelOption[], options: OrderOptions = {}): ModelSection[] {
-  const { selected, signals = EMPTY_SIGNALS } = options;
+  const { selected, signals = EMPTY_SIGNALS, tag = "all" } = options;
   const query = (options.filter || "").trim().toLowerCase();
-  const matching = models.filter((m) => matches(m, query));
+  const matching = models.filter(
+    (m) => (tag === "all" || modelSourceTag(m) === tag) && matches(m, query),
+  );
 
   const inUse: ModelOption[] = [];
   const ranRecently: ModelOption[] = [];

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { readRejection } from "../rejection.ts";
+import { isKeylessProtocol } from "../providerLabels";
 import {
   AgentCallStat,
   AgentConfig,
@@ -102,6 +103,10 @@ function defaultBuiltinProtocol(slug: string): ProviderProtocol {
   if (slug === "ollama") return "ollama";
   if (slug === "anthropic") return "anthropic";
   if (slug === "google") return "google";
+  if (slug === "antigravity") return "antigravity";
+  if (slug === "opencode_cli") return "opencode_cli";
+  if (slug === "claude_cli") return "claude_cli";
+  if (slug.endsWith("_web")) return "web_session";
   return "openai_compat";
 }
 
@@ -275,7 +280,7 @@ export const AgentConfigCard: React.FC<AgentConfigCardProps> = ({
   const discovery = providerStatus.find((s) => s.provider === active.provider);
   const isCustomProvider = !builtinProviders.includes(active.provider);
   const isOllama = active.provider === "ollama";
-  const needsKey = active.protocol !== "ollama";
+  const needsKey = !isKeylessProtocol(active.protocol);
 
   // ── Fallback target ──────────────────────────────────────────────────────
   const fallbackProvider = (active.fallback_provider || "").trim();

@@ -113,6 +113,87 @@ export function turnLiveText(events: Event[] | undefined): string | null {
   return latest;
 }
 
+export interface TurnLiveActivity {
+  /** Human-readable description of the most recent tool or skill step. */
+  latest: string;
+  /** Total tool steps observed in this turn so far. */
+  steps: number;
+  /** Up to the 4 most recent step labels, oldest first. */
+  recent: string[];
+}
+
+function summarizeConductorTool(tool: string, rawArgs: string): string {
+  let args: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(rawArgs);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Raw args may be clipped; fall back to the tool name.
+  }
+  const str = (key: string): string => (typeof args[key] === "string" ? args[key].trim() : "");
+  const clip = (val: string, n = 42): string => (val.length > n ? `${val.slice(0, n - 1)}…` : val);
+  switch (tool) {
+    case "read_file":
+      return str("path") ? `Reading ${clip(str("path"), 56)}` : "Reading file";
+    case "use_skill":
+      return str("name") ? `Loading ${clip(str("name"), 36)} skill` : "Loading skill";
+    case "inspect_symbol": {
+      const target = str("symbol") || str("path") || str("action");
+      return target ? `Inspecting code graph (${clip(target, 36)})` : "Inspecting code graph";
+    }
+    case "scan_code":
+      return "Scanning codebase";
+    case "search_code":
+      return str("query") ? `Searching "${clip(str("query"), 32)}"` : "Searching codebase";
+    case "git_history": {
+      const argv = Array.isArray(args.args) ? args.args.filter((a): a is string => typeof a === "string") : [];
+      return argv.length > 0 ? `Checking git ${clip(argv.slice(0, 2).join(" "), 28)}` : "Checking git history";
+    }
+    case "read_ci":
+      return "Checking CI status";
+    case "run_command": {
+      const argv = Array.isArray(args.argv) ? args.argv.filter((a): a is string => typeof a === "string") : [];
+      return argv.length > 0 ? `Running ${clip(argv.slice(0, 3).join(" "), 36)}` : "Running command";
+    }
+    case "read_page":
+      return "Reading active browser page";
+    default:
+      return `Running ${tool.replace(/_/g, " ")}`;
+  }
+}
+
+/**
+ * Live tool-step activity while a turn is still running (`reply === null`).
+ *
+ * Kept strictly separate from `turnReply` and `turnAlerts` so a finished answer
+ * stays clean prose, while a multi-turn active run never looks frozen on a
+ * silent bubble.
+ */
+export function turnLiveActivity(events: Event[] | undefined): TurnLiveActivity | null {
+  const steps: string[] = [];
+  for (const ev of events ?? []) {
+    if (ev.type !== "log" || ev.payload?.turn === true) continue;
+    const msg = typeof ev.payload?.message === "string" ? ev.payload.message.trim() : "";
+    if (!msg) continue;
+    const match = /^conductor called ([a-zA-Z0-9_]+)\((.*)\)$/.exec(msg);
+    if (!match) continue;
+    steps.push(summarizeConductorTool(match[1], match[2]));
+  }
+  if (steps.length === 0) return null;
+  const recent: string[] = [];
+  for (let i = steps.length - 1; i >= 0 && recent.length < 4; i -= 1) {
+    if (recent[recent.length - 1] !== steps[i]) recent.push(steps[i]);
+  }
+  recent.reverse();
+  return {
+    latest: steps[steps.length - 1],
+    steps: steps.length,
+    recent,
+  };
+}
+
 export type TurnAlertKind = "gate" | "warn" | "error";
 
 export interface TurnAlert {
