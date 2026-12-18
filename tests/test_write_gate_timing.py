@@ -128,7 +128,7 @@ class TestTheConductorRoad(GateCase):
 
         self.move_goal_to(status)
         provider.answer.set()
-        return await asyncio.wait_for(call, 10)
+        return str(await asyncio.wait_for(call, 10))
 
     async def test_a_cancel_during_the_write_move_stops_the_write(self) -> None:
         told = await self.held_write_then("CANCELLED")
