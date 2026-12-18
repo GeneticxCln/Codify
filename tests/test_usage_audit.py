@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from engine.conductor import MAX_TOOL_RESULT_CHARS, _clip
 from engine.db import connect
@@ -60,7 +60,7 @@ class Timeline:
 
 
 def finding(result: dict[str, Any], name: str) -> dict[str, Any]:
-    return next(f for f in result["findings"] if f["id"] == name)
+    return cast(dict[str, Any], next(f for f in result["findings"] if f["id"] == name))
 
 
 class TestRetryWaste(unittest.TestCase):
