@@ -232,7 +232,11 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, label, onChange
             data-color-pad="true"
             onPointerDown={(e) => {
               draggingRef.current = "pad";
-              e.currentTarget.setPointerCapture?.(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+              } catch {
+                // Best-effort capture; synthetic or already-ended pointers throw NotFoundError.
+              }
               pickFromPad(e.clientX, e.clientY);
             }}
             onPointerMove={(e) => {
@@ -277,7 +281,11 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, label, onChange
             aria-valuenow={Math.round(hsv[0])}
             onPointerDown={(e) => {
               draggingRef.current = "hue";
-              e.currentTarget.setPointerCapture?.(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+              } catch {
+                // Best-effort capture; synthetic or already-ended pointers throw NotFoundError.
+              }
               pickFromHue(e.clientX);
             }}
             onPointerMove={(e) => {

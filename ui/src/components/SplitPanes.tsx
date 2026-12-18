@@ -181,8 +181,13 @@ export const SplitPanes: React.FC<SplitPanesProps> = ({
           setEngaged(true);
           onDragChange?.(true);
           // Hold the pointer, so the moves reach this element wherever it goes (a terminal's canvas under it
-          // would otherwise take them). Absent where the platform has no pointer capture.
-          event.currentTarget.setPointerCapture?.(event.pointerId);
+          // would otherwise take them). Best-effort: absent on older platforms, and throws NotFoundError for
+          // synthetic or already-ended pointers per the Pointer Events spec (enforced by jsdom 31.2+).
+          try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          } catch {
+            // Best-effort capture; drag still works via element/window pointer events.
+          }
         }}
         onPointerMove={(event) => {
           if (!dragging.current) return;
