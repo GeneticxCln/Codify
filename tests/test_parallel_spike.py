@@ -22,7 +22,9 @@ from tests import hermetic  # noqa: F401 — throwaway state dir; see tests/herm
 from benchmarks.parallel_spike import render, run_scenario
 
 STEPS = 3
-LATENCY = 0.1
+# Large enough that simulated model latency dwarfs git/worktree commit overhead even on loaded CI runners
+# (0.1s let a busy runner push B/A to 0.801 against the 0.80 threshold).
+LATENCY = 0.25
 
 
 class TestParallelSpike(unittest.TestCase):
