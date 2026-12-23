@@ -443,8 +443,14 @@ audit:
 # not a build dependency and the advisory database is fetched over the network. The packages ship the
 # engine's pinned wheels from `packaging/engine.lock`, so both the installed environment and the exact
 # pinned lock are audited (`--skip-editable` leaves this checkout out of the environment audit).
+#
+# Accepted dev-only unfixed advisories (mirroring `src-tauri/audit.toml`; `packaging/engine.lock` keeps zero ignores):
+# - CVE-2026-137940: pillow 13.0.0 ImageMath `INT32_MIN / -1` SIGFPE (no upstream fix yet). Pillow is a
+#   dev-only extra for the local logo generator, never shipped in release packages, and never calls ImageMath.
+PYTHON_AUDIT_IGNORE = --ignore-vuln CVE-2026-137940
+
 audit-python:
-	python3 -m pip_audit --skip-editable --progress-spinner off
+	python3 -m pip_audit --skip-editable --progress-spinner off $(PYTHON_AUDIT_IGNORE)
 	python3 -m pip_audit -r packaging/engine.lock --no-deps --disable-pip --progress-spinner off
 
 # The one question the About tab's Download button cannot answer for you: is the file that landed
